@@ -19,7 +19,8 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-No `cargo fmt`.
+Rust is kept as `cargo fmt` formats it under `rustfmt.toml`, and CI checks it. A `cargo fmt` reformat alone runs
+neither of the above.
 
 When a change touches the indexer, SQL, S3 access, or HTTP behaviour, also run
 the end-to-end suite (real binary against Silo S3 + Postgres; needs podman or
