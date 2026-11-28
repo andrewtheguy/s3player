@@ -3,7 +3,11 @@ use clap::{Args, Parser, Subcommand};
 /// Every setting also reads from its environment variable; a `.env` in the
 /// working directory is loaded first.
 #[derive(Parser)]
-#[command(name = "s3player", version, about = "Password-gated player for S3-hosted radio recordings")]
+#[command(
+    name = "s3player",
+    version,
+    about = "Password-gated player for S3-hosted radio recordings"
+)]
 pub struct Cli {
     #[command(subcommand)]
     pub command: Commands,
@@ -132,11 +136,22 @@ mod tests {
         let Commands::Server(args) = cli.command else {
             panic!("expected server");
         };
-        assert_eq!((args.host.as_str(), args.port, args.site_password.as_str()), ("0.0.0.0", 9001, "pw"));
+        assert_eq!(
+            (args.host.as_str(), args.port, args.site_password.as_str()),
+            ("0.0.0.0", 9001, "pw")
+        );
         assert_eq!(args.s3.s3_endpoint, "http://s3");
         assert_eq!(args.s3.s3_bucket, "b");
         assert_eq!(args.db.database_url.as_deref(), Some("postgres://x"));
-        assert!(parse(&["server", "--port=nope", "--site-password=pw", "--database-url=x"]).is_err());
+        assert!(
+            parse(&[
+                "server",
+                "--port=nope",
+                "--site-password=pw",
+                "--database-url=x"
+            ])
+            .is_err()
+        );
     }
 
     #[test]

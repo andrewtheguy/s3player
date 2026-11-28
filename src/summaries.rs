@@ -1,9 +1,9 @@
 //! Per-chapter markdown summaries stored in S3 beside the audio tree:
 //! `shows/<...>/<basename>.m4a` → `summaries/<...>/<basename>_summary/chapter_NN.md`.
 
+use aws_sdk_s3::error::DisplayErrorContext;
 use axum::Json;
 use axum::extract::State;
-use aws_sdk_s3::error::DisplayErrorContext;
 use futures::future::join_all;
 use log::warn;
 use serde::Serialize;
@@ -45,14 +45,20 @@ fn chapter_index(key: &str) -> Option<u32> {
 /// Every summary for the audio key, sorted by index. Empty when the key maps
 /// to no prefix or nothing is there. A file that fails to fetch or isn't
 /// UTF-8 is skipped; a failed listing is an error.
-pub async fn fetch_chapter_summaries(s3: &S3, audio_key: &str) -> anyhow::Result<Vec<ChapterSummary>> {
+pub async fn fetch_chapter_summaries(
+    s3: &S3,
+    audio_key: &str,
+) -> anyhow::Result<Vec<ChapterSummary>> {
     let Some(prefix) = derive_summary_prefix(audio_key) else {
         return Ok(Vec::new());
     };
     let keys = match s3.list_keys(&prefix).await {
         Ok(keys) => keys,
         Err(e) => {
-            if matches!(error_code(&e).as_deref(), Some("NoSuchKey" | "NoSuchBucket" | "NotFound" | "404")) {
+            if matches!(
+                error_code(&e).as_deref(),
+                Some("NoSuchKey" | "NoSuchBucket" | "NotFound" | "404")
+            ) {
                 return Ok(Vec::new());
             }
             anyhow::bail!("ListObjectsV2 {prefix}: {}", DisplayErrorContext(e));
@@ -115,7 +121,11 @@ mod tests {
 
     fn listing(keys: &[String]) -> ListObjectsV2Output {
         ListObjectsV2Output::builder()
-            .set_contents(Some(keys.iter().map(|k| Object::builder().key(k).build()).collect()))
+            .set_contents(Some(
+                keys.iter()
+                    .map(|k| Object::builder().key(k).build())
+                    .collect(),
+            ))
             .build()
     }
 
@@ -128,7 +138,10 @@ mod tests {
             .as_deref(),
             Some("summaries/rthk-radio1/2026/03/22/20260322_0600_0700_Beautiful_Sunday_(與第二台聯播)_summary/")
         );
-        assert_eq!(derive_summary_prefix("shows/x/y.m4a").as_deref(), Some("summaries/x/y_summary/"));
+        assert_eq!(
+            derive_summary_prefix("shows/x/y.m4a").as_deref(),
+            Some("summaries/x/y_summary/")
+        );
         assert_eq!(derive_summary_prefix("other/x.m4a"), None);
         assert_eq!(derive_summary_prefix("shows/x.mp3"), None);
     }
@@ -146,10 +159,17 @@ mod tests {
     #[tokio::test]
     async fn sorts_by_index_skips_non_chapter_and_failed_fetches() {
         let prefix = "summaries/r/y_summary/";
-        let keys: Vec<String> = ["chapter_02.md", "chapter_10.md", "chapter_01.md", "chapter_03.md", "index.md", "chapter_aa.md"]
-            .iter()
-            .map(|n| format!("{prefix}{n}"))
-            .collect();
+        let keys: Vec<String> = [
+            "chapter_02.md",
+            "chapter_10.md",
+            "chapter_01.md",
+            "chapter_03.md",
+            "index.md",
+            "chapter_aa.md",
+        ]
+        .iter()
+        .map(|n| format!("{prefix}{n}"))
+        .collect();
         let list = mock!(aws_sdk_s3::Client::list_objects_v2).then_output(move || listing(&keys));
         let get = mock!(aws_sdk_s3::Client::get_object)
             .match_requests(|r| !r.key().unwrap().ends_with("chapter_03.md"))
@@ -168,7 +188,10 @@ mod tests {
         };
 
         let result = fetch_chapter_summaries(&s3, "shows/r/y.m4a").await.unwrap();
-        assert_eq!(result, vec![summary(1, "body"), summary(2, "body"), summary(10, "body")]);
+        assert_eq!(
+            result,
+            vec![summary(1, "body"), summary(2, "body"), summary(10, "body")]
+        );
     }
 
     #[tokio::test]
@@ -178,28 +201,35 @@ mod tests {
             client,
             bucket: "b".to_string(),
         };
-        assert_eq!(fetch_chapter_summaries(&s3, "notshows/x.mp3").await.unwrap(), vec![]);
+        assert_eq!(
+            fetch_chapter_summaries(&s3, "notshows/x.mp3")
+                .await
+                .unwrap(),
+            vec![]
+        );
     }
 
     #[tokio::test]
     async fn listing_errors() {
-        use aws_sdk_s3::operation::list_objects_v2::ListObjectsV2Error;
         use aws_sdk_s3::error::ErrorMetadata;
+        use aws_sdk_s3::operation::list_objects_v2::ListObjectsV2Error;
         use aws_sdk_s3::types::error::NoSuchBucket;
 
-        let missing = mock!(aws_sdk_s3::Client::list_objects_v2)
-            .then_error(|| {
-                ListObjectsV2Error::NoSuchBucket(
-                    NoSuchBucket::builder()
-                        .meta(ErrorMetadata::builder().code("NoSuchBucket").build())
-                        .build(),
-                )
-            });
+        let missing = mock!(aws_sdk_s3::Client::list_objects_v2).then_error(|| {
+            ListObjectsV2Error::NoSuchBucket(
+                NoSuchBucket::builder()
+                    .meta(ErrorMetadata::builder().code("NoSuchBucket").build())
+                    .build(),
+            )
+        });
         let s3 = S3 {
             client: mock_client!(aws_sdk_s3, [&missing]),
             bucket: "b".to_string(),
         };
-        assert_eq!(fetch_chapter_summaries(&s3, "shows/r/y.m4a").await.unwrap(), vec![]);
+        assert_eq!(
+            fetch_chapter_summaries(&s3, "shows/r/y.m4a").await.unwrap(),
+            vec![]
+        );
 
         // A bodyless 404, which the SDK codes as "NotFound".
         let bare_404 = mock!(aws_sdk_s3::Client::list_objects_v2).then_http_response(|| {
@@ -212,7 +242,10 @@ mod tests {
             client: mock_client!(aws_sdk_s3, [&bare_404]),
             bucket: "b".to_string(),
         };
-        assert_eq!(fetch_chapter_summaries(&s3, "shows/r/y.m4a").await.unwrap(), vec![]);
+        assert_eq!(
+            fetch_chapter_summaries(&s3, "shows/r/y.m4a").await.unwrap(),
+            vec![]
+        );
 
         let denied = mock!(aws_sdk_s3::Client::list_objects_v2)
             .then_error(|| ListObjectsV2Error::unhandled("AccessDenied"));

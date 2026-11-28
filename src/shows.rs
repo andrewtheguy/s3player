@@ -145,7 +145,9 @@ pub async fn episode_s3_key(pool: &PgPool, episode_id: i32) -> Result<String, Ap
 }
 
 /// `GET /api/shows/stations` — every station and its show count.
-pub async fn list_stations(State(state): State<AppState>) -> Result<Json<StationsResponse>, AppError> {
+pub async fn list_stations(
+    State(state): State<AppState>,
+) -> Result<Json<StationsResponse>, AppError> {
     let stations = sqlx::query_as(
         "SELECT station, COUNT(*)::int AS show_count FROM shows GROUP BY station ORDER BY station",
     )
@@ -175,7 +177,9 @@ pub async fn list_shows(
 }
 
 /// `GET /api/shows/favorites` — favorite shows, latest-aired first.
-pub async fn list_favorites(State(state): State<AppState>) -> Result<Json<FavoritesResponse>, AppError> {
+pub async fn list_favorites(
+    State(state): State<AppState>,
+) -> Result<Json<FavoritesResponse>, AppError> {
     let favorites = sqlx::query_as(
         "SELECT s.id, s.station, s.name,
                 COUNT(e.id) FILTER (WHERE e.deleted = FALSE)::int AS episode_count,
@@ -215,10 +219,12 @@ pub async fn add_favorite(
     if exists.is_none() {
         return Err(AppError::NotFound("show not found"));
     }
-    sqlx::query("INSERT INTO favorite_shows (show_id) VALUES ($1) ON CONFLICT (show_id) DO NOTHING")
-        .bind(show_id)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "INSERT INTO favorite_shows (show_id) VALUES ($1) ON CONFLICT (show_id) DO NOTHING",
+    )
+    .bind(show_id)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(OK)
 }

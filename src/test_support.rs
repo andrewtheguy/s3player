@@ -28,7 +28,9 @@ pub fn offline_s3() -> S3 {
         .region(aws_sdk_s3::config::Region::new("us-east-1"))
         .endpoint_url("http://s3.invalid:9000")
         .force_path_style(true)
-        .credentials_provider(aws_sdk_s3::config::Credentials::new("id", "secret", None, None, "test"))
+        .credentials_provider(aws_sdk_s3::config::Credentials::new(
+            "id", "secret", None, None, "test",
+        ))
         .build();
     S3 {
         client: aws_sdk_s3::Client::from_conf(config),
@@ -45,7 +47,9 @@ pub async fn body_json(response: Response) -> serde_json::Value {
 pub async fn authed_request(mut req: Request<Body>) -> Response {
     req.headers_mut().insert(
         header::COOKIE,
-        format!("{COOKIE_NAME}={}", expected_token(PASSWORD)).parse().unwrap(),
+        format!("{COOKIE_NAME}={}", expected_token(PASSWORD))
+            .parse()
+            .unwrap(),
     );
     router(test_state()).oneshot(req).await.unwrap()
 }

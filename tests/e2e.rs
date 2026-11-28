@@ -22,7 +22,8 @@ const PASSWORD: &str = "e2e-password";
 const STATION: &str = "rthk-radio1";
 
 fn env(name: &str) -> String {
-    std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set; run the e2e suite via scripts/e2e.sh"))
+    std::env::var(name)
+        .unwrap_or_else(|_| panic!("{name} is not set; run the e2e suite via scripts/e2e.sh"))
 }
 
 struct Services {
@@ -40,7 +41,9 @@ impl Services {
             s3_access_key_id: env("S3PLAYER_E2E_S3_ACCESS_KEY_ID"),
             s3_secret_access_key: env("S3PLAYER_E2E_S3_SECRET_ACCESS_KEY"),
             s3_region: env("S3PLAYER_E2E_S3_REGION"),
-            admin_db: env("S3PLAYER_E2E_DATABASE_URL").parse().expect("S3PLAYER_E2E_DATABASE_URL"),
+            admin_db: env("S3PLAYER_E2E_DATABASE_URL")
+                .parse()
+                .expect("S3PLAYER_E2E_DATABASE_URL"),
         }
     }
 }
@@ -69,12 +72,21 @@ impl Fixture {
         let bucket = format!("s3player-e2e-{suffix}");
         let database = format!("s3player_e2e_{}", suffix.replace('-', "_"));
 
-        let mut admin = services.admin_db.connect().await.expect("connect admin database");
+        let mut admin = services
+            .admin_db
+            .connect()
+            .await
+            .expect("connect admin database");
         sqlx::query(&format!("CREATE DATABASE {database}"))
             .execute(&mut admin)
             .await
             .expect("create database");
-        let database_url = services.admin_db.clone().database(&database).to_url_lossy().to_string();
+        let database_url = services
+            .admin_db
+            .clone()
+            .database(&database)
+            .to_url_lossy()
+            .to_string();
 
         let config = aws_sdk_s3::Config::builder()
             .behavior_version(aws_sdk_s3::config::BehaviorVersion::latest())
@@ -90,7 +102,11 @@ impl Fixture {
             .force_path_style(true)
             .build();
         let s3 = aws_sdk_s3::Client::from_conf(config);
-        s3.create_bucket().bucket(&bucket).send().await.expect("create bucket");
+        s3.create_bucket()
+            .bucket(&bucket)
+            .send()
+            .await
+            .expect("create bucket");
 
         Self {
             services,
@@ -108,15 +124,28 @@ impl Fixture {
         if let Some(pool) = self.pool.take() {
             pool.close().await;
         }
-        let mut admin = self.services.admin_db.connect().await.expect("connect admin database");
-        sqlx::query(&format!("DROP DATABASE IF EXISTS {} WITH (FORCE)", self.database))
-            .execute(&mut admin)
+        let mut admin = self
+            .services
+            .admin_db
+            .connect()
             .await
-            .expect("drop database");
+            .expect("connect admin database");
+        sqlx::query(&format!(
+            "DROP DATABASE IF EXISTS {} WITH (FORCE)",
+            self.database
+        ))
+        .execute(&mut admin)
+        .await
+        .expect("drop database");
         for key in self.keys("").await {
             self.delete(&key).await;
         }
-        self.s3.delete_bucket().bucket(&self.bucket).send().await.expect("delete bucket");
+        self.s3
+            .delete_bucket()
+            .bucket(&self.bucket)
+            .send()
+            .await
+            .expect("delete bucket");
     }
 
     async fn pool(&mut self) -> PgPool {
@@ -167,7 +196,11 @@ impl Fixture {
         let mut keys = Vec::new();
         while let Some(page) = pages.next().await {
             let page = page.expect("list objects");
-            keys.extend(page.contents().iter().filter_map(|o| o.key().map(str::to_string)));
+            keys.extend(
+                page.contents()
+                    .iter()
+                    .filter_map(|o| o.key().map(str::to_string)),
+            );
         }
         keys
     }
@@ -175,7 +208,8 @@ impl Fixture {
     /// An episode's audio plus its sidecar.
     async fn put_episode(&self, audio_key: &str, audio: &[u8], sidecar: &Value) {
         self.put(audio_key, audio.to_vec()).await;
-        self.put_json(&format!("{audio_key}.metadata.json"), sidecar).await;
+        self.put_json(&format!("{audio_key}.metadata.json"), sidecar)
+            .await;
     }
 
     /// `s3player` with this fixture's settings, run outside the repo so a
@@ -209,7 +243,11 @@ impl Fixture {
             args.push("--overwrite");
         }
         let output = self.command(&args).output().expect("run s3player index");
-        assert!(output.status.success(), "index failed:\n{}", stderr(&output));
+        assert!(
+            output.status.success(),
+            "index failed:\n{}",
+            stderr(&output)
+        );
         IndexStats::parse(&stderr(&output))
     }
 
@@ -255,7 +293,10 @@ impl IndexStats {
             if key == "overwrite" {
                 continue;
             }
-            let want = expected.iter().find(|(k, _)| k == key).map_or(0, |(_, v)| *v);
+            let want = expected
+                .iter()
+                .find(|(k, _)| k == key)
+                .map_or(0, |(_, v)| *v);
             assert_eq!(value.parse::<u64>().unwrap(), want, "index stat {key}");
         }
         for (key, _) in expected {
@@ -273,7 +314,11 @@ struct Server {
 }
 
 fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+    TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
 }
 
 impl Server {
@@ -321,7 +366,10 @@ impl Server {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
-        self.token = response.json::<Value>().await.unwrap()["token"].as_str().unwrap().to_string();
+        self.token = response.json::<Value>().await.unwrap()["token"]
+            .as_str()
+            .unwrap()
+            .to_string();
         self
     }
 
@@ -380,7 +428,8 @@ async fn send_json(request: reqwest::RequestBuilder) -> (StatusCode, Value) {
     let response = request.send().await.unwrap();
     let status = response.status();
     let body = response.text().await.unwrap();
-    let value = serde_json::from_str(&body).unwrap_or_else(|_| panic!("non-JSON body ({status}): {body}"));
+    let value =
+        serde_json::from_str(&body).unwrap_or_else(|_| panic!("non-JSON body ({status}): {body}"));
     (status, value)
 }
 
@@ -421,7 +470,13 @@ async fn seed_catalog(fx: &Fixture) {
     fx.put_episode(
         &key(STATION, "2026-03-22", "morning_a.m4a"),
         &audio,
-        &sidecar("Morning", "2026-03-22", "06:00", "07:00", Some(chapters(&["one", "two"]))),
+        &sidecar(
+            "Morning",
+            "2026-03-22",
+            "06:00",
+            "07:00",
+            Some(chapters(&["one", "two"])),
+        ),
     )
     .await;
     fx.put_episode(
@@ -471,25 +526,45 @@ async fn indexer_skips_bad_sidecars_and_tracks_changes() {
     fx.put_episode(
         &with_chapters,
         &audio,
-        &sidecar("Show", "2026-03-22", "06:00", "07:00", Some(chapters(&["one", "two"]))),
+        &sidecar(
+            "Show",
+            "2026-03-22",
+            "06:00",
+            "07:00",
+            Some(chapters(&["one", "two"])),
+        ),
     )
     .await;
-    fx.put_episode(&without_chapters, &audio, &sidecar("Show", "2026-03-23", "6:00", "07:00", None))
-        .await;
+    fx.put_episode(
+        &without_chapters,
+        &audio,
+        &sidecar("Show", "2026-03-23", "6:00", "07:00", None),
+    )
+    .await;
     // Skipped: sidecar without audio, invalid JSON, non-object JSON, no
     // show.date, bad date, no show object; plus audio/other files that are
     // not sidecars at all.
-    fx.put_json(&format!("{}.metadata.json", key(STATION, "2026-03-24", "orphan.m4a")), &json!({}))
-        .await;
+    fx.put_json(
+        &format!("{}.metadata.json", key(STATION, "2026-03-24", "orphan.m4a")),
+        &json!({}),
+    )
+    .await;
     for (file, body) in [
         ("invalid.m4a", b"{not json".to_vec()),
         ("array.m4a", b"[1, 2]".to_vec()),
-        ("nodate.m4a", serde_json::to_vec(&json!({ "show": { "name": "Show" } })).unwrap()),
+        (
+            "nodate.m4a",
+            serde_json::to_vec(&json!({ "show": { "name": "Show" } })).unwrap(),
+        ),
         (
             "baddate.m4a",
-            serde_json::to_vec(&json!({ "show": { "name": "Show", "date": "2026/03/25" } })).unwrap(),
+            serde_json::to_vec(&json!({ "show": { "name": "Show", "date": "2026/03/25" } }))
+                .unwrap(),
         ),
-        ("noshow.m4a", serde_json::to_vec(&json!({ "chapters": [] })).unwrap()),
+        (
+            "noshow.m4a",
+            serde_json::to_vec(&json!({ "chapters": [] })).unwrap(),
+        ),
     ] {
         let audio_key = key(STATION, "2026-03-25", file);
         fx.put(&audio_key, audio.clone()).await;
@@ -509,7 +584,14 @@ async fn indexer_skips_bad_sidecars_and_tracks_changes() {
     ]);
 
     let pool = fx.pool().await;
-    type Row = (String, String, chrono::NaiveDate, Option<String>, Option<Value>, bool);
+    type Row = (
+        String,
+        String,
+        chrono::NaiveDate,
+        Option<String>,
+        Option<Value>,
+        bool,
+    );
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT e.s3_key, s.name, e.aired_on, e.time_slot, e.chapters, e.deleted
          FROM episodes e JOIN shows s ON s.id = e.show_id ORDER BY e.s3_key",
@@ -532,7 +614,14 @@ async fn indexer_skips_bad_sidecars_and_tracks_changes() {
                 ])),
                 false,
             ),
-            (without_chapters.clone(), "Show".to_string(), date("2026-03-23"), None, None, false),
+            (
+                without_chapters.clone(),
+                "Show".to_string(),
+                date("2026-03-23"),
+                None,
+                None,
+                false
+            ),
         ]
     );
 
@@ -544,17 +633,24 @@ async fn indexer_skips_bad_sidecars_and_tracks_changes() {
     .await;
     fx.put_json(
         &format!("{without_chapters}.metadata.json"),
-        &sidecar("Show", "2026-03-23", "06:00", "07:00", Some(chapters(&["new"]))),
+        &sidecar(
+            "Show",
+            "2026-03-23",
+            "06:00",
+            "07:00",
+            Some(chapters(&["new"])),
+        ),
     )
     .await;
     let stats = fx.index(false);
     assert_eq!(stats.get("already_present"), 2);
     assert_eq!(stats.get("inserted") + stats.get("updated"), 0);
-    let unchanged: Option<Value> = sqlx::query_scalar("SELECT chapters FROM episodes WHERE s3_key = $1")
-        .bind(&with_chapters)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
+    let unchanged: Option<Value> =
+        sqlx::query_scalar("SELECT chapters FROM episodes WHERE s3_key = $1")
+            .bind(&with_chapters)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     assert!(unchanged.is_some());
 
     // --overwrite rewrites show, date, slot and chapters; a missing chapters
@@ -563,17 +659,26 @@ async fn indexer_skips_bad_sidecars_and_tracks_changes() {
     assert_eq!(stats.get("updated"), 2);
     assert_eq!(stats.get("chapters_filled"), 1);
     assert_eq!(stats.get("chapters_cleared"), 1);
-    let (name, aired_on, time_slot, chapters_after): (String, chrono::NaiveDate, Option<String>, Option<Value>) =
-        sqlx::query_as(
-            "SELECT s.name, e.aired_on, e.time_slot, e.chapters
+    let (name, aired_on, time_slot, chapters_after): (
+        String,
+        chrono::NaiveDate,
+        Option<String>,
+        Option<Value>,
+    ) = sqlx::query_as(
+        "SELECT s.name, e.aired_on, e.time_slot, e.chapters
              FROM episodes e JOIN shows s ON s.id = e.show_id WHERE e.s3_key = $1",
-        )
-        .bind(&with_chapters)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
+    )
+    .bind(&with_chapters)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
     assert_eq!(
-        (name.as_str(), aired_on, time_slot.as_deref(), chapters_after),
+        (
+            name.as_str(),
+            aired_on,
+            time_slot.as_deref(),
+            chapters_after
+        ),
         ("Renamed", date("2026-03-21"), Some("0800_0900"), None)
     );
     let filled: Value = sqlx::query_scalar("SELECT chapters FROM episodes WHERE s3_key = $1")
@@ -614,7 +719,11 @@ async fn indexer_on_an_empty_bucket_and_a_missing_one() {
         .output()
         .unwrap();
     assert!(!output.status.success());
-    assert!(stderr(&output).contains("NoSuchBucket"), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("NoSuchBucket"),
+        "{}",
+        stderr(&output)
+    );
     fx.cleanup().await;
 }
 
@@ -635,9 +744,17 @@ async fn database_settings_from_discrete_postgres_variables() {
         .unwrap();
     assert!(output.status.success(), "{}", stderr(&output));
 
-    let output = fx.command(&["index"]).env("DATABASE_URL", "not a url").output().unwrap();
+    let output = fx
+        .command(&["index"])
+        .env("DATABASE_URL", "not a url")
+        .output()
+        .unwrap();
     assert!(!output.status.success());
-    assert!(stderr(&output).contains("invalid DATABASE_URL"), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("invalid DATABASE_URL"),
+        "{}",
+        stderr(&output)
+    );
     fx.cleanup().await;
 }
 
@@ -649,15 +766,29 @@ async fn auth_gate_login_flows() {
     let http = &server.http;
 
     // No credentials: API is 401 JSON, pages redirect to /login.
-    let response = http.get(server.url("/api/shows/stations")).send().await.unwrap();
+    let response = http
+        .get(server.url("/api/shows/stations"))
+        .send()
+        .await
+        .unwrap();
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-    assert_eq!(response.json::<Value>().await.unwrap(), json!({ "detail": "unauthenticated" }));
+    assert_eq!(
+        response.json::<Value>().await.unwrap(),
+        json!({ "detail": "unauthenticated" })
+    );
     let response = http.get(server.url("/stations?x=1")).send().await.unwrap();
     assert_eq!(response.status(), StatusCode::SEE_OTHER);
-    assert_eq!(response.headers()[header::LOCATION], "/login?next=%2Fstations%3Fx%3D1");
+    assert_eq!(
+        response.headers()[header::LOCATION],
+        "/login?next=%2Fstations%3Fx%3D1"
+    );
 
     // The HTML form carries a sanitized `next`.
-    let page = http.get(server.url("/login?next=//evil")).send().await.unwrap();
+    let page = http
+        .get(server.url("/login?next=//evil"))
+        .send()
+        .await
+        .unwrap();
     assert_eq!(page.status(), StatusCode::OK);
     let html = page.text().await.unwrap();
     assert!(html.contains(r#"name="next" value="/""#), "{html}");
@@ -684,16 +815,30 @@ async fn auth_gate_login_flows() {
 
     let mut headers = HeaderMap::new();
     headers.insert(header::COOKIE, cookie.parse().unwrap());
-    let (status, body) = send_json(http.get(server.url("/api/shows/stations")).headers(headers)).await;
+    let (status, body) =
+        send_json(http.get(server.url("/api/shows/stations")).headers(headers)).await;
     assert_eq!((status, body), (StatusCode::OK, json!({ "stations": [] })));
 
-    let (status, body) = send_json(http.post(server.url("/api/auth/login")).json(&json!({ "password": "nope" }))).await;
-    assert_eq!((status, body), (StatusCode::UNAUTHORIZED, json!({ "detail": "wrong_password" })));
+    let (status, body) = send_json(
+        http.post(server.url("/api/auth/login"))
+            .json(&json!({ "password": "nope" })),
+    )
+    .await;
+    assert_eq!(
+        (status, body),
+        (
+            StatusCode::UNAUTHORIZED,
+            json!({ "detail": "wrong_password" })
+        )
+    );
     let (status, _) = send_json(http.post(server.url("/api/auth/login")).json(&json!({}))).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
     let (status, body) = server.get_json("/api/does-not-exist").await;
-    assert_eq!((status, body), (StatusCode::NOT_FOUND, json!({ "detail": "not found" })));
+    assert_eq!(
+        (status, body),
+        (StatusCode::NOT_FOUND, json!({ "detail": "not found" }))
+    );
 
     drop(server);
     fx.cleanup().await;
@@ -722,7 +867,9 @@ async fn catalog_browsing_and_favorites() {
         ] })
     );
 
-    let (_, body) = server.get_json(&format!("/api/shows/stations/{STATION}/shows")).await;
+    let (_, body) = server
+        .get_json(&format!("/api/shows/stations/{STATION}/shows"))
+        .await;
     assert_eq!(
         body,
         json!({ "shows": [
@@ -733,11 +880,14 @@ async fn catalog_browsing_and_favorites() {
     let (_, body) = server.get_json("/api/shows/stations/nowhere/shows").await;
     assert_eq!(body, json!({ "shows": [] }));
 
-    let morning_detail = json!({ "id": morning, "station": STATION, "name": "Morning", "episode_count": 2 });
+    let morning_detail =
+        json!({ "id": morning, "station": STATION, "name": "Morning", "episode_count": 2 });
     let (_, body) = server.get_json(&format!("/api/shows/{morning}")).await;
     assert_eq!(body, morning_detail);
 
-    let (_, body) = server.get_json(&format!("/api/shows/{morning}/months")).await;
+    let (_, body) = server
+        .get_json(&format!("/api/shows/{morning}/months"))
+        .await;
     assert_eq!(
         body,
         json!({ "show": morning_detail, "months": [
@@ -746,7 +896,9 @@ async fn catalog_browsing_and_favorites() {
         ] })
     );
 
-    let (_, body) = server.get_json(&format!("/api/shows/{morning}/months/2026/3/episodes")).await;
+    let (_, body) = server
+        .get_json(&format!("/api/shows/{morning}/months/2026/3/episodes"))
+        .await;
     assert_eq!(
         body,
         json!({ "show": morning_detail, "episodes": [{
@@ -760,10 +912,14 @@ async fn catalog_browsing_and_favorites() {
             ],
         }] })
     );
-    let (_, body) = server.get_json(&format!("/api/shows/{morning}/months/2025/12/episodes")).await;
+    let (_, body) = server
+        .get_json(&format!("/api/shows/{morning}/months/2025/12/episodes"))
+        .await;
     assert_eq!(body["episodes"], json!([]));
 
-    let (_, body) = server.get_json(&format!("/api/shows/{morning}/recent-episodes?limit=1")).await;
+    let (_, body) = server
+        .get_json(&format!("/api/shows/{morning}/recent-episodes?limit=1"))
+        .await;
     assert_eq!(
         body,
         json!({ "show": morning_detail, "episodes": [{
@@ -772,10 +928,14 @@ async fn catalog_browsing_and_favorites() {
             "position_ms": 0, "duration_ms": null, "completed": false, "last_played_at": null,
         }] })
     );
-    let (_, body) = server.get_json(&format!("/api/shows/{morning}/recent-episodes")).await;
+    let (_, body) = server
+        .get_json(&format!("/api/shows/{morning}/recent-episodes"))
+        .await;
     assert_eq!(body["episodes"].as_array().unwrap().len(), 2);
 
-    let (_, body) = server.get_json(&format!("/api/shows/episodes/{morning_b}")).await;
+    let (_, body) = server
+        .get_json(&format!("/api/shows/episodes/{morning_b}"))
+        .await;
     assert_eq!(
         body,
         json!({
@@ -795,7 +955,11 @@ async fn catalog_browsing_and_favorites() {
         let (status, _) = server.get_json(&path).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
     }
-    for path in ["/api/shows/0", "/api/shows/1/months/2026/13/episodes", "/api/shows/1/recent-episodes?limit=0"] {
+    for path in [
+        "/api/shows/0",
+        "/api/shows/1/months/2026/13/episodes",
+        "/api/shows/1/recent-episodes?limit=0",
+    ] {
         let (status, _) = server.get_json(path).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{path}");
     }
@@ -822,10 +986,21 @@ async fn catalog_browsing_and_favorites() {
         .collect();
     assert_eq!(
         summary,
-        vec![(evening as i64, 1, "2026-04-06"), (morning as i64, 2, "2026-04-05")]
+        vec![
+            (evening as i64, 1, "2026-04-06"),
+            (morning as i64, 2, "2026-04-05")
+        ]
     );
-    let (_, body) = server.get_json(&format!("/api/shows/stations/{STATION}/shows")).await;
-    assert!(body["shows"].as_array().unwrap().iter().all(|s| s["is_favorite"] == json!(true)));
+    let (_, body) = server
+        .get_json(&format!("/api/shows/stations/{STATION}/shows"))
+        .await;
+    assert!(
+        body["shows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|s| s["is_favorite"] == json!(true))
+    );
 
     for _ in 0..2 {
         let (status, _) = send_json(server.delete(&format!("/api/shows/{evening}/favorite"))).await;
@@ -835,14 +1010,22 @@ async fn catalog_browsing_and_favorites() {
     assert_eq!(body["favorites"].as_array().unwrap().len(), 1);
 
     // Soft-deleted episodes drop out of counts and detail.
-    fx.delete(&key(STATION, "2026-03-22", "morning_a.m4a")).await;
+    fx.delete(&key(STATION, "2026-03-22", "morning_a.m4a"))
+        .await;
     fx.index(false);
-    let (status, _) = server.get_json(&format!("/api/shows/episodes/{morning_a}")).await;
+    let (status, _) = server
+        .get_json(&format!("/api/shows/episodes/{morning_a}"))
+        .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     let (_, body) = server.get_json(&format!("/api/shows/{morning}")).await;
     assert_eq!(body["episode_count"], json!(1));
-    let (_, body) = server.get_json(&format!("/api/shows/{morning}/months")).await;
-    assert_eq!(body["months"], json!([{ "year": 2026, "month": 4, "episode_count": 1 }]));
+    let (_, body) = server
+        .get_json(&format!("/api/shows/{morning}/months"))
+        .await;
+    assert_eq!(
+        body["months"],
+        json!([{ "year": 2026, "month": 4, "episode_count": 1 }])
+    );
 
     drop(server);
     fx.cleanup().await;
@@ -861,7 +1044,11 @@ async fn audio_proxy_ranges_and_presigned_url() {
     let server = fx.server().ready().await;
     let audio = audio_bytes(1000);
 
-    let response = server.get(&format!("/api/shows/episodes/{m4a}/audio")).send().await.unwrap();
+    let response = server
+        .get(&format!("/api/shows/episodes/{m4a}/audio"))
+        .send()
+        .await
+        .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()[header::CONTENT_TYPE], "audio/mp4");
     assert_eq!(response.headers()[header::ACCEPT_RANGES], "bytes");
@@ -876,7 +1063,10 @@ async fn audio_proxy_ranges_and_presigned_url() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
     assert_eq!(response.headers()[header::CONTENT_TYPE], "audio/ogg");
-    assert_eq!(response.headers()[header::CONTENT_RANGE], "bytes 100-199/1000");
+    assert_eq!(
+        response.headers()[header::CONTENT_RANGE],
+        "bytes 100-199/1000"
+    );
     assert_eq!(response.headers()[header::CONTENT_LENGTH], "100");
     assert_eq!(response.bytes().await.unwrap().as_ref(), &audio[100..200]);
 
@@ -887,18 +1077,36 @@ async fn audio_proxy_ranges_and_presigned_url() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
-    assert_eq!(response.headers()[header::CONTENT_RANGE], "bytes 900-999/1000");
+    assert_eq!(
+        response.headers()[header::CONTENT_RANGE],
+        "bytes 900-999/1000"
+    );
 
-    let (status, body) =
-        send_json(server.get(&format!("/api/shows/episodes/{m4a}/audio")).header(header::RANGE, "bytes=5000-")).await;
-    assert_eq!((status, body), (StatusCode::RANGE_NOT_SATISFIABLE, json!({ "detail": "range not satisfiable" })));
+    let (status, body) = send_json(
+        server
+            .get(&format!("/api/shows/episodes/{m4a}/audio"))
+            .header(header::RANGE, "bytes=5000-"),
+    )
+    .await;
+    assert_eq!(
+        (status, body),
+        (
+            StatusCode::RANGE_NOT_SATISFIABLE,
+            json!({ "detail": "range not satisfiable" })
+        )
+    );
 
     // The presigned URL works without the app's credentials.
-    let (status, body) = server.get_json(&format!("/api/shows/episodes/{m4a}/audio_url")).await;
+    let (status, body) = server
+        .get_json(&format!("/api/shows/episodes/{m4a}/audio_url"))
+        .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["expires_in"], json!(3600));
     let url = body["url"].as_str().unwrap();
-    assert!(url.contains(&format!("/{}/", fx.bucket)), "path-style URL: {url}");
+    assert!(
+        url.contains(&format!("/{}/", fx.bucket)),
+        "path-style URL: {url}"
+    );
     let direct = reqwest::get(url).await.unwrap();
     assert_eq!(direct.status(), StatusCode::OK);
     assert_eq!(direct.bytes().await.unwrap().as_ref(), audio.as_slice());
@@ -906,11 +1114,27 @@ async fn audio_proxy_ranges_and_presigned_url() {
     // Indexed but gone from S3: 404, not a server error.
     fx.delete(&m4a_key).await;
     let (status, body) = send_json(server.get(&format!("/api/shows/episodes/{m4a}/audio"))).await;
-    assert_eq!((status, body), (StatusCode::NOT_FOUND, json!({ "detail": "audio not found" })));
+    assert_eq!(
+        (status, body),
+        (
+            StatusCode::NOT_FOUND,
+            json!({ "detail": "audio not found" })
+        )
+    );
 
-    for path in ["/api/shows/episodes/999999/audio", "/api/shows/episodes/999999/audio_url"] {
+    for path in [
+        "/api/shows/episodes/999999/audio",
+        "/api/shows/episodes/999999/audio_url",
+    ] {
         let (status, body) = server.get_json(path).await;
-        assert_eq!((status, body), (StatusCode::NOT_FOUND, json!({ "detail": "episode not found" })), "{path}");
+        assert_eq!(
+            (status, body),
+            (
+                StatusCode::NOT_FOUND,
+                json!({ "detail": "episode not found" })
+            ),
+            "{path}"
+        );
     }
 
     drop(server);
@@ -931,10 +1155,13 @@ async fn chapter_summaries_from_s3() {
     fx.put(&format!("{prefix}chapter_02.md"), "# 二").await;
     fx.put(&format!("{prefix}chapter_01.md"), "# one").await;
     fx.put(&format!("{prefix}index.md"), "ignored").await;
-    fx.put(&format!("{prefix}chapter_03.md"), vec![0xff, 0xfe]).await;
+    fx.put(&format!("{prefix}chapter_03.md"), vec![0xff, 0xfe])
+        .await;
     let server = fx.server().ready().await;
 
-    let (status, body) = server.get_json(&format!("/api/shows/episodes/{with}/chapter_summaries")).await;
+    let (status, body) = server
+        .get_json(&format!("/api/shows/episodes/{with}/chapter_summaries"))
+        .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         body,
@@ -944,9 +1171,13 @@ async fn chapter_summaries_from_s3() {
             { "index": 10, "content": "# ten" },
         ] })
     );
-    let (_, body) = server.get_json(&format!("/api/shows/episodes/{without}/chapter_summaries")).await;
+    let (_, body) = server
+        .get_json(&format!("/api/shows/episodes/{without}/chapter_summaries"))
+        .await;
     assert_eq!(body, json!({ "summaries": [] }));
-    let (status, _) = server.get_json("/api/shows/episodes/999999/chapter_summaries").await;
+    let (status, _) = server
+        .get_json("/api/shows/episodes/999999/chapter_summaries")
+        .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
     drop(server);
@@ -982,7 +1213,12 @@ async fn player_session_progress_and_home_rows() {
     };
     let progress = |id: i32| server.get_json(&format!("/api/player/episodes/{id}/progress"));
     let ids = |body: &Value| -> Vec<i64> {
-        body["episodes"].as_array().unwrap().iter().map(|e| e["id"].as_i64().unwrap()).collect()
+        body["episodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["id"].as_i64().unwrap())
+            .collect()
     };
 
     // Nothing recorded yet.
@@ -993,22 +1229,45 @@ async fn player_session_progress_and_home_rows() {
     );
 
     let first = claim().await;
-    let (status, _) = send_json(server.post("/api/player/session/validate").header("X-Player-Session", &first)).await;
+    let (status, _) = send_json(
+        server
+            .post("/api/player/session/validate")
+            .header("X-Player-Session", &first),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
 
     assert_eq!(
-        save(first.clone(), a, json!({ "position_ms": 5000, "duration_ms": 600000 })).await,
+        save(
+            first.clone(),
+            a,
+            json!({ "position_ms": 5000, "duration_ms": 600000 })
+        )
+        .await,
         (StatusCode::OK, json!({ "status": "ok" }))
     );
     // A later save without duration keeps the known one.
     save(first.clone(), a, json!({ "position_ms": 6000 })).await;
     let (_, body) = progress(a).await;
-    assert_eq!((body["position_ms"].clone(), body["duration_ms"].clone()), (json!(6000), json!(600000)));
+    assert_eq!(
+        (body["position_ms"].clone(), body["duration_ms"].clone()),
+        (json!(6000), json!(600000))
+    );
     assert!(body["last_played_at"].is_string());
 
     // Within 30s of the end is not "in progress"; completed moves to history.
-    save(first.clone(), b, json!({ "position_ms": 590000, "duration_ms": 600000 })).await;
-    save(first.clone(), c, json!({ "position_ms": 600000, "duration_ms": 600000, "completed": true })).await;
+    save(
+        first.clone(),
+        b,
+        json!({ "position_ms": 590000, "duration_ms": 600000 }),
+    )
+    .await;
+    save(
+        first.clone(),
+        c,
+        json!({ "position_ms": 600000, "duration_ms": 600000, "completed": true }),
+    )
+    .await;
     let (_, body) = server.get_json("/api/player/in-progress").await;
     assert_eq!(ids(&body), vec![a as i64]);
     assert_eq!(body["episodes"][0]["show_name"], json!("Morning"));
@@ -1019,8 +1278,15 @@ async fn player_session_progress_and_home_rows() {
 
     // The show's recent episodes carry the play state.
     let morning = show_id(&pool, STATION, "Morning").await;
-    let (_, body) = server.get_json(&format!("/api/shows/{morning}/recent-episodes")).await;
-    let played = body["episodes"].as_array().unwrap().iter().find(|e| e["id"] == json!(a)).unwrap();
+    let (_, body) = server
+        .get_json(&format!("/api/shows/{morning}/recent-episodes"))
+        .await;
+    let played = body["episodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["id"] == json!(a))
+        .unwrap();
     assert_eq!(played["position_ms"], json!(6000));
 
     // Validation and missing episodes.
@@ -1029,19 +1295,41 @@ async fn player_session_progress_and_home_rows() {
     let (status, _) = save(first.clone(), a, json!({ "duration_ms": 1 })).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     let (status, body) = save(first.clone(), 999999, json!({ "position_ms": 1 })).await;
-    assert_eq!((status, body), (StatusCode::NOT_FOUND, json!({ "detail": "episode not found" })));
+    assert_eq!(
+        (status, body),
+        (
+            StatusCode::NOT_FOUND,
+            json!({ "detail": "episode not found" })
+        )
+    );
 
     // A second claim displaces the first everywhere.
     let second = claim().await;
     assert_ne!(first, second);
-    let displaced = (StatusCode::CONFLICT, json!({ "detail": "session displaced" }));
-    assert_eq!(save(first.clone(), a, json!({ "position_ms": 1 })).await, displaced);
+    let displaced = (
+        StatusCode::CONFLICT,
+        json!({ "detail": "session displaced" }),
+    );
     assert_eq!(
-        send_json(server.post("/api/player/session/validate").header("X-Player-Session", &first)).await,
+        save(first.clone(), a, json!({ "position_ms": 1 })).await,
         displaced
     );
     assert_eq!(
-        send_json(server.delete(&format!("/api/player/episodes/{a}/progress")).header("X-Player-Session", &first)).await,
+        send_json(
+            server
+                .post("/api/player/session/validate")
+                .header("X-Player-Session", &first)
+        )
+        .await,
+        displaced
+    );
+    assert_eq!(
+        send_json(
+            server
+                .delete(&format!("/api/player/episodes/{a}/progress"))
+                .header("X-Player-Session", &first)
+        )
+        .await,
         displaced
     );
     let (_, body) = progress(a).await;
@@ -1050,7 +1338,9 @@ async fn player_session_progress_and_home_rows() {
     // Delete is idempotent and drops the episode from the home rows.
     for _ in 0..2 {
         let (status, _) = send_json(
-            server.delete(&format!("/api/player/episodes/{a}/progress")).header("X-Player-Session", &second),
+            server
+                .delete(&format!("/api/player/episodes/{a}/progress"))
+                .header("X-Player-Session", &second),
         )
         .await;
         assert_eq!(status, StatusCode::OK);
@@ -1081,18 +1371,27 @@ async fn server_exits_cleanly_on_sigterm() {
     let output = fx
         .command(&["server"])
         .env("SITE_PASSWORD", PASSWORD)
-        .env("DATABASE_URL", format!("postgres://nobody@127.0.0.1:{}/none", free_port()))
+        .env(
+            "DATABASE_URL",
+            format!("postgres://nobody@127.0.0.1:{}/none", free_port()),
+        )
         .output()
         .unwrap();
     assert!(!output.status.success());
-    assert!(stderr(&output).contains("failed to connect to Postgres"), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("failed to connect to Postgres"),
+        "{}",
+        stderr(&output)
+    );
     fx.cleanup().await;
 }
 
 #[test]
 fn e2e_suite_is_wired_to_the_runner_script() {
     // Guards against the script and the suite drifting apart.
-    let script = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/e2e.sh")).unwrap();
+    let script =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/e2e.sh"))
+            .unwrap();
     for var in [
         "S3PLAYER_E2E_S3_ENDPOINT",
         "S3PLAYER_E2E_S3_ACCESS_KEY_ID",

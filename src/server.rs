@@ -7,8 +7,8 @@ use axum::{Router, middleware};
 use log::info;
 use sqlx::PgPool;
 
-use crate::s3::S3;
 use crate::error::AppError;
+use crate::s3::S3;
 use crate::{assets, audio, auth, player, shows, summaries};
 
 #[derive(Clone)]
@@ -79,40 +79,61 @@ pub fn router(state: AppState) -> Router {
         // Public JSON API.
         .route("/api/auth/login", post(auth::api_login))
         .route("/api/shows/stations", get(shows::list_stations))
-        .route("/api/shows/stations/{station}/shows", get(shows::list_shows))
+        .route(
+            "/api/shows/stations/{station}/shows",
+            get(shows::list_shows),
+        )
         .route("/api/shows/favorites", get(shows::list_favorites))
         .route("/api/shows/{show_id}", get(shows::get_show))
         .route(
             "/api/shows/{show_id}/favorite",
             post(shows::add_favorite).delete(shows::remove_favorite),
         )
-        .route("/api/shows/{show_id}/recent-episodes", get(shows::list_recent_episodes))
+        .route(
+            "/api/shows/{show_id}/recent-episodes",
+            get(shows::list_recent_episodes),
+        )
         .route("/api/shows/{show_id}/months", get(shows::list_months))
         .route(
             "/api/shows/{show_id}/months/{year}/{month}/episodes",
             get(shows::list_episodes),
         )
         .route("/api/shows/episodes/{episode_id}", get(shows::get_episode))
-        .route("/api/shows/episodes/{episode_id}/audio_url", get(audio::audio_url))
-        .route("/api/shows/episodes/{episode_id}/audio", get(audio::stream_audio))
+        .route(
+            "/api/shows/episodes/{episode_id}/audio_url",
+            get(audio::audio_url),
+        )
+        .route(
+            "/api/shows/episodes/{episode_id}/audio",
+            get(audio::stream_audio),
+        )
         .route(
             "/api/shows/episodes/{episode_id}/chapter_summaries",
             get(summaries::list_chapter_summaries),
         )
         .route("/api/player/session/claim", post(player::claim_session))
-        .route("/api/player/session/validate", post(player::validate_session))
+        .route(
+            "/api/player/session/validate",
+            post(player::validate_session),
+        )
         .route(
             "/api/player/episodes/{episode_id}/progress",
             get(player::get_progress)
                 .post(player::save_progress)
                 .delete(player::delete_progress),
         )
-        .route("/api/player/recent-completed", get(player::list_recent_completed))
+        .route(
+            "/api/player/recent-completed",
+            get(player::list_recent_completed),
+        )
         .route("/api/player/in-progress", get(player::list_in_progress))
         // Unknown API paths are JSON 404s, not the SPA.
         .route("/api/{*rest}", any(api_not_found))
         .fallback(assets::static_handler)
-        .layer(middleware::from_fn_with_state(state.clone(), auth::site_password_gate))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth::site_password_gate,
+        ))
         .with_state(state)
 }
 

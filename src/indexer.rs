@@ -13,7 +13,9 @@ use sqlx::PgPool;
 use sqlx::types::Json;
 
 use crate::s3::S3;
-use crate::show_metadata::{ShowMetadata, ShowMetadataError, extract_show_metadata, normalize_chapters};
+use crate::show_metadata::{
+    ShowMetadata, ShowMetadataError, extract_show_metadata, normalize_chapters,
+};
 
 const SHOWS_ROOT_PREFIX: &str = "shows/";
 const METADATA_SUFFIX: &str = ".metadata.json";
@@ -78,7 +80,12 @@ async fn list_station_prefixes(s3: &S3) -> anyhow::Result<Vec<(String, String)>>
         .send();
     let mut results = Vec::new();
     while let Some(page) = pages.next().await {
-        let page = page.map_err(|e| anyhow::anyhow!("ListObjectsV2 {SHOWS_ROOT_PREFIX}: {}", DisplayErrorContext(e)))?;
+        let page = page.map_err(|e| {
+            anyhow::anyhow!(
+                "ListObjectsV2 {SHOWS_ROOT_PREFIX}: {}",
+                DisplayErrorContext(e)
+            )
+        })?;
         for prefix in page.common_prefixes().iter().filter_map(|p| p.prefix()) {
             let station = prefix
                 .strip_prefix(SHOWS_ROOT_PREFIX)
@@ -129,7 +136,12 @@ async fn index_one(
                 .bind(&meta.name)
                 .fetch_one(pool)
                 .await
-                .with_context(|| format!("shows upsert failed for station={station:?} show={:?}", meta.name))?;
+                .with_context(|| {
+                    format!(
+                        "shows upsert failed for station={station:?} show={:?}",
+                        meta.name
+                    )
+                })?;
             show_cache.insert(cache_key, id);
             id
         }
@@ -357,8 +369,9 @@ mod tests {
 
     #[tokio::test]
     async fn station_listing_failure_is_an_error() {
-        let list = mock!(aws_sdk_s3::Client::list_objects_v2)
-            .then_error(|| aws_sdk_s3::operation::list_objects_v2::ListObjectsV2Error::unhandled("down"));
+        let list = mock!(aws_sdk_s3::Client::list_objects_v2).then_error(|| {
+            aws_sdk_s3::operation::list_objects_v2::ListObjectsV2Error::unhandled("down")
+        });
         let s3 = mock_s3(mock_client!(aws_sdk_s3, [&list]));
         let error = list_station_prefixes(&s3).await.unwrap_err().to_string();
         assert!(error.starts_with("ListObjectsV2 shows/: "), "{error}");
@@ -369,7 +382,11 @@ mod tests {
         let body = |key: &'static str, body: &'static [u8]| {
             mock!(aws_sdk_s3::Client::get_object)
                 .match_requests(move |r| r.key() == Some(key))
-                .then_output(move || GetObjectOutput::builder().body(ByteStream::from_static(body)).build())
+                .then_output(move || {
+                    GetObjectOutput::builder()
+                        .body(ByteStream::from_static(body))
+                        .build()
+                })
         };
         let object = body("object", br#"{"show": {"name": "X"}}"#);
         let array = body("array", b"[1]");

@@ -112,13 +112,19 @@ fn session_token(headers: &HeaderMap) -> Result<&str, AppError> {
 const DISPLACED: AppError = AppError::Conflict("session displaced");
 
 async fn touch_session(conn: &mut PgConnection, token: &str) -> Result<(), AppError> {
-    let ok: Option<i32> = sqlx::query_scalar(TOUCH_SQL).bind(token).fetch_optional(conn).await?;
+    let ok: Option<i32> = sqlx::query_scalar(TOUCH_SQL)
+        .bind(token)
+        .fetch_optional(conn)
+        .await?;
     ok.map(|_| ()).ok_or(DISPLACED)
 }
 
 /// Lock the session row for the rest of the transaction if `token` still owns it.
 async fn guard_session(conn: &mut PgConnection, token: &str) -> Result<(), AppError> {
-    let ok: Option<i32> = sqlx::query_scalar(GUARD_SQL).bind(token).fetch_optional(conn).await?;
+    let ok: Option<i32> = sqlx::query_scalar(GUARD_SQL)
+        .bind(token)
+        .fetch_optional(conn)
+        .await?;
     ok.map(|_| ()).ok_or(DISPLACED)
 }
 
@@ -126,8 +132,13 @@ async fn guard_session(conn: &mut PgConnection, token: &str) -> Result<(), AppEr
 /// previous one. Needs no token itself.
 pub async fn claim_session(State(state): State<AppState>) -> Result<Json<ClaimResponse>, AppError> {
     let token = hex::encode(rand::rng().random::<[u8; 24]>());
-    sqlx::query(CLAIM_SQL).bind(&token).execute(&state.pool).await?;
-    Ok(Json(ClaimResponse { session_token: token }))
+    sqlx::query(CLAIM_SQL)
+        .bind(&token)
+        .execute(&state.pool)
+        .await?;
+    Ok(Json(ClaimResponse {
+        session_token: token,
+    }))
 }
 
 /// `POST /api/player/session/validate` — confirm the token still owns the session.
@@ -151,15 +162,18 @@ pub async fn save_progress(
 ) -> Result<Json<StatusOk>, AppError> {
     let episode_id = positive_id(episode_id)?;
     if body.position_ms < 0 || body.duration_ms.is_some_and(|d| d < 0) {
-        return Err(AppError::unprocessable("position_ms and duration_ms must be >= 0"));
+        return Err(AppError::unprocessable(
+            "position_ms and duration_ms must be >= 0",
+        ));
     }
     let token = session_token(&headers)?;
     let mut tx = state.pool.begin().await?;
     guard_session(&mut tx, token).await?;
-    let exists: Option<i32> = sqlx::query_scalar("SELECT 1 FROM episodes WHERE id = $1 AND deleted = FALSE")
-        .bind(episode_id)
-        .fetch_optional(&mut *tx)
-        .await?;
+    let exists: Option<i32> =
+        sqlx::query_scalar("SELECT 1 FROM episodes WHERE id = $1 AND deleted = FALSE")
+            .bind(episode_id)
+            .fetch_optional(&mut *tx)
+            .await?;
     if exists.is_none() {
         return Err(AppError::NotFound("episode not found"));
     }
@@ -262,7 +276,11 @@ mod tests {
     async fn writes_without_session_token_are_401() {
         for (method, path, body) in [
             (Method::POST, "/api/player/session/validate", "{}"),
-            (Method::POST, "/api/player/episodes/1/progress", r#"{"position_ms": 5}"#),
+            (
+                Method::POST,
+                "/api/player/episodes/1/progress",
+                r#"{"position_ms": 5}"#,
+            ),
             (Method::DELETE, "/api/player/episodes/1/progress", ""),
         ] {
             let response = authed_request(

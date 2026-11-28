@@ -63,7 +63,9 @@ async fn presign_audio_url(s3: &S3, key: &str) -> Result<AudioUrlResponse, AppEr
         .key(key)
         .presigned(config)
         .await
-        .map_err(|e| AppError::BadGateway(anyhow::anyhow!("presign {key}: {}", DisplayErrorContext(e))))?;
+        .map_err(|e| {
+            AppError::BadGateway(anyhow::anyhow!("presign {key}: {}", DisplayErrorContext(e)))
+        })?;
     Ok(AudioUrlResponse {
         url: presigned.uri().to_string(),
         expires_in: AUDIO_URL_EXPIRES_IN,
@@ -74,7 +76,10 @@ fn classify_get_error(key: &str, e: SdkError<GetObjectError, HttpResponse>) -> A
     match error_code(&e).as_deref() {
         Some("InvalidRange" | "InvalidArgument" | "416") => AppError::RangeNotSatisfiable,
         Some("NoSuchKey" | "NotFound" | "404") => AppError::NotFound("audio not found"),
-        _ => AppError::BadGateway(anyhow::anyhow!("GetObject {key}: {}", DisplayErrorContext(e))),
+        _ => AppError::BadGateway(anyhow::anyhow!(
+            "GetObject {key}: {}",
+            DisplayErrorContext(e)
+        )),
     }
 }
 
@@ -147,7 +152,10 @@ mod tests {
     fn media_type_follows_extension() {
         assert_eq!(media_type_for_key("shows/a/b.m4a"), "audio/mp4");
         assert_eq!(media_type_for_key("shows/a/b.ogg"), "audio/ogg");
-        assert_eq!(media_type_for_key("shows/a/b.mp3"), "application/octet-stream");
+        assert_eq!(
+            media_type_for_key("shows/a/b.mp3"),
+            "application/octet-stream"
+        );
     }
 
     #[tokio::test]
@@ -161,7 +169,9 @@ mod tests {
                     .build()
             });
         let s3 = mock_s3(mock_client!(aws_sdk_s3, [&get]));
-        let response = proxy_object(&s3, "shows/a/b.m4a".to_string(), None).await.unwrap();
+        let response = proxy_object(&s3, "shows/a/b.m4a".to_string(), None)
+            .await
+            .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.headers()[header::CONTENT_TYPE], "audio/mp4");
         assert_eq!(response.headers()[header::ACCEPT_RANGES], "bytes");
@@ -183,7 +193,9 @@ mod tests {
                     .build()
             });
         let s3 = mock_s3(mock_client!(aws_sdk_s3, [&get]));
-        let response = proxy_object(&s3, "x.ogg".to_string(), Some("bytes=2-4")).await.unwrap();
+        let response = proxy_object(&s3, "x.ogg".to_string(), Some("bytes=2-4"))
+            .await
+            .unwrap();
         assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
         assert_eq!(response.headers()[header::CONTENT_TYPE], "audio/ogg");
         assert_eq!(response.headers()[header::CONTENT_RANGE], "bytes 2-4/10");
@@ -203,12 +215,22 @@ mod tests {
     #[tokio::test]
     async fn s3_errors_map_to_client_statuses() {
         let coded = |code: &'static str| {
-            mock!(aws_sdk_s3::Client::get_object)
-                .then_error(move || GetObjectError::generic(ErrorMetadata::builder().code(code).build()))
+            mock!(aws_sdk_s3::Client::get_object).then_error(move || {
+                GetObjectError::generic(ErrorMetadata::builder().code(code).build())
+            })
         };
-        assert_eq!(proxy_error_status(coded("InvalidRange")).await, StatusCode::RANGE_NOT_SATISFIABLE);
-        assert_eq!(proxy_error_status(coded("InvalidArgument")).await, StatusCode::RANGE_NOT_SATISFIABLE);
-        assert_eq!(proxy_error_status(coded("AccessDenied")).await, StatusCode::BAD_GATEWAY);
+        assert_eq!(
+            proxy_error_status(coded("InvalidRange")).await,
+            StatusCode::RANGE_NOT_SATISFIABLE
+        );
+        assert_eq!(
+            proxy_error_status(coded("InvalidArgument")).await,
+            StatusCode::RANGE_NOT_SATISFIABLE
+        );
+        assert_eq!(
+            proxy_error_status(coded("AccessDenied")).await,
+            StatusCode::BAD_GATEWAY
+        );
         let no_such_key = mock!(aws_sdk_s3::Client::get_object).then_error(|| {
             GetObjectError::NoSuchKey(
                 NoSuchKey::builder()
@@ -222,24 +244,40 @@ mod tests {
     #[tokio::test]
     async fn bodyless_error_responses_map_by_status() {
         let raw = |status: u16| {
-            mock!(aws_sdk_s3::Client::get_object)
-                .then_http_response(move || HttpResponse::new(status.try_into().unwrap(), SdkBody::empty()))
+            mock!(aws_sdk_s3::Client::get_object).then_http_response(move || {
+                HttpResponse::new(status.try_into().unwrap(), SdkBody::empty())
+            })
         };
-        assert_eq!(proxy_error_status(raw(416)).await, StatusCode::RANGE_NOT_SATISFIABLE);
+        assert_eq!(
+            proxy_error_status(raw(416)).await,
+            StatusCode::RANGE_NOT_SATISFIABLE
+        );
         assert_eq!(proxy_error_status(raw(404)).await, StatusCode::NOT_FOUND);
         assert_eq!(proxy_error_status(raw(403)).await, StatusCode::BAD_GATEWAY);
     }
 
     #[tokio::test]
     async fn presigned_url_is_an_hour_long_get() {
-        let response = presign_audio_url(&offline_s3(), "shows/r/a b.m4a").await.unwrap();
+        let response = presign_audio_url(&offline_s3(), "shows/r/a b.m4a")
+            .await
+            .unwrap();
         assert_eq!(response.expires_in, 3600);
         assert!(
-            response.url.starts_with("http://s3.invalid:9000/b/shows/r/a%20b.m4a?"),
+            response
+                .url
+                .starts_with("http://s3.invalid:9000/b/shows/r/a%20b.m4a?"),
             "{}",
             response.url
         );
-        assert!(response.url.contains("X-Amz-Expires=3600"), "{}", response.url);
-        assert!(response.url.contains("X-Amz-Signature="), "{}", response.url);
+        assert!(
+            response.url.contains("X-Amz-Expires=3600"),
+            "{}",
+            response.url
+        );
+        assert!(
+            response.url.contains("X-Amz-Signature="),
+            "{}",
+            response.url
+        );
     }
 }
