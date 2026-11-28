@@ -21,7 +21,10 @@ use cli::{Cli, Commands};
 async fn main() -> anyhow::Result<()> {
     // A missing .env is fine; settings then come from the real environment.
     let _ = dotenvy::dotenv();
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info,sqlx::postgres::notice=warn")).init();
+    env_logger::Builder::from_env(
+        env_logger::Env::default().default_filter_or("info,sqlx::postgres::notice=warn"),
+    )
+    .init();
 
     match Cli::parse().command {
         Commands::Server(args) => {

@@ -34,9 +34,7 @@ pub struct Chapter {
 
 fn is_hh_mm(s: &str) -> bool {
     let b = s.as_bytes();
-    b.len() == 5
-        && b[2] == b':'
-        && [0, 1, 3, 4].iter().all(|&i| b[i].is_ascii_digit())
+    b.len() == 5 && b[2] == b':' && [0, 1, 3, 4].iter().all(|&i| b[i].is_ascii_digit())
 }
 
 fn format_time_slot(start: Option<&Value>, end: Option<&Value>) -> Option<String> {
@@ -45,7 +43,11 @@ fn format_time_slot(start: Option<&Value>, end: Option<&Value>) -> Option<String
     if !is_hh_mm(start) || !is_hh_mm(end) {
         return None;
     }
-    Some(format!("{}_{}", start.replace(':', ""), end.replace(':', "")))
+    Some(format!(
+        "{}_{}",
+        start.replace(':', ""),
+        end.replace(':', "")
+    ))
 }
 
 pub fn extract_show_metadata(meta: &Value) -> Result<ShowMetadata, ShowMetadataError> {
@@ -129,12 +131,27 @@ mod tests {
             (json!({}), MissingShowObject),
             (json!({"show": "nope"}), MissingShowObject),
             (json!({"show": {"date": "2026-04-05"}}), MissingName),
-            (json!({"show": {"name": "", "date": "2026-04-05"}}), MissingName),
-            (json!({"show": {"name": 123, "date": "2026-04-05"}}), MissingName),
+            (
+                json!({"show": {"name": "", "date": "2026-04-05"}}),
+                MissingName,
+            ),
+            (
+                json!({"show": {"name": 123, "date": "2026-04-05"}}),
+                MissingName,
+            ),
             (json!({"show": {"name": "X"}}), MissingDate),
-            (json!({"show": {"name": "X", "date": "2026/04/05"}}), InvalidDate),
-            (json!({"show": {"name": "X", "date": "04-05-2026"}}), InvalidDate),
-            (json!({"show": {"name": "X", "date": "2026-02-30"}}), InvalidDate),
+            (
+                json!({"show": {"name": "X", "date": "2026/04/05"}}),
+                InvalidDate,
+            ),
+            (
+                json!({"show": {"name": "X", "date": "04-05-2026"}}),
+                InvalidDate,
+            ),
+            (
+                json!({"show": {"name": "X", "date": "2026-02-30"}}),
+                InvalidDate,
+            ),
         ];
         for (meta, expected) in cases {
             assert_eq!(extract_show_metadata(&meta), Err(expected), "{meta}");
@@ -151,14 +168,20 @@ mod tests {
             (json!("14:0"), json!("16:00")),
             (json!(1400), json!(1600)),
         ] {
-            let meta = json!({"show": {"name": "X", "date": "2026-04-05", "start": start, "end": end}});
-            assert_eq!(extract_show_metadata(&meta).unwrap().time_slot, None, "{meta}");
+            let meta =
+                json!({"show": {"name": "X", "date": "2026-04-05", "start": start, "end": end}});
+            assert_eq!(
+                extract_show_metadata(&meta).unwrap().time_slot,
+                None,
+                "{meta}"
+            );
         }
     }
 
     #[test]
     fn midnight_boundary() {
-        let meta = json!({"show": {"name": "X", "date": "2026-04-05", "start": "00:00", "end": "02:00"}});
+        let meta =
+            json!({"show": {"name": "X", "date": "2026-04-05", "start": "00:00", "end": "02:00"}});
         assert_eq!(
             extract_show_metadata(&meta).unwrap().time_slot.as_deref(),
             Some("0000_0200")

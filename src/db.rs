@@ -143,12 +143,18 @@ mod tests {
 
     #[test]
     fn missing_or_invalid_settings_are_errors() {
-        let error = args(Some(""), false).connect_options().unwrap_err().to_string();
+        let error = args(Some(""), false)
+            .connect_options()
+            .unwrap_err()
+            .to_string();
         assert!(error.starts_with("set DATABASE_URL or all of"), "{error}");
         let mut partial = args(None, true);
         partial.postgres_password = None;
         assert!(partial.connect_options().is_err());
-        let error = args(Some("not a url"), false).connect_options().unwrap_err().to_string();
+        let error = args(Some("not a url"), false)
+            .connect_options()
+            .unwrap_err()
+            .to_string();
         assert_eq!(error, "invalid DATABASE_URL");
     }
 }

@@ -67,7 +67,12 @@ impl S3 {
             .send();
         let mut keys = Vec::new();
         while let Some(page) = pages.next().await {
-            keys.extend(page?.contents().iter().filter_map(|o| o.key().map(str::to_string)));
+            keys.extend(
+                page?
+                    .contents()
+                    .iter()
+                    .filter_map(|o| o.key().map(str::to_string)),
+            );
         }
         Ok(keys)
     }
@@ -81,7 +86,12 @@ impl S3 {
             .key(key)
             .send()
             .await
-            .map_err(|e| anyhow::anyhow!("GetObject {key}: {}", aws_sdk_s3::error::DisplayErrorContext(e)))?;
+            .map_err(|e| {
+                anyhow::anyhow!(
+                    "GetObject {key}: {}",
+                    aws_sdk_s3::error::DisplayErrorContext(e)
+                )
+            })?;
         let body = output.body.collect().await?;
         Ok(body.into_bytes().to_vec())
     }
@@ -107,7 +117,11 @@ mod tests {
 
     fn page(keys: &[&str], next: Option<&str>) -> ListObjectsV2Output {
         ListObjectsV2Output::builder()
-            .set_contents(Some(keys.iter().map(|k| Object::builder().key(*k).build()).collect()))
+            .set_contents(Some(
+                keys.iter()
+                    .map(|k| Object::builder().key(*k).build())
+                    .collect(),
+            ))
             .is_truncated(next.is_some())
             .set_next_continuation_token(next.map(str::to_string))
             .build()
@@ -124,16 +138,27 @@ mod tests {
         let last = mock!(aws_sdk_s3::Client::list_objects_v2)
             .match_requests(|r| r.continuation_token() == Some("t2"))
             .then_output(|| page(&[], None));
-        let s3 = mock_s3(mock_client!(aws_sdk_s3, RuleMode::MatchAny, [&first, &second, &last]));
+        let s3 = mock_s3(mock_client!(
+            aws_sdk_s3,
+            RuleMode::MatchAny,
+            [&first, &second, &last]
+        ));
         assert_eq!(s3.list_keys("p/").await.unwrap(), vec!["p/1", "p/2", "p/3"]);
-        assert_eq!((first.num_calls(), second.num_calls(), last.num_calls()), (1, 1, 1));
+        assert_eq!(
+            (first.num_calls(), second.num_calls(), last.num_calls()),
+            (1, 1, 1)
+        );
     }
 
     #[tokio::test]
     async fn get_bytes_collects_the_body_or_names_the_key() {
         let ok = mock!(aws_sdk_s3::Client::get_object)
             .match_requests(|r| r.bucket() == Some("b") && r.key() == Some("good"))
-            .then_output(|| GetObjectOutput::builder().body(ByteStream::from_static(b"hello")).build());
+            .then_output(|| {
+                GetObjectOutput::builder()
+                    .body(ByteStream::from_static(b"hello"))
+                    .build()
+            });
         let bad = mock!(aws_sdk_s3::Client::get_object)
             .match_requests(|r| r.key() == Some("bad"))
             .then_error(|| GetObjectError::unhandled("boom"));

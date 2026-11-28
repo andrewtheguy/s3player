@@ -47,7 +47,10 @@ pub fn is_authenticated(headers: &HeaderMap, token: &str) -> bool {
     if cookie_value(headers, COOKIE_NAME).is_some_and(|c| !c.is_empty() && ct_eq(c, token)) {
         return true;
     }
-    let Some(auth) = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) else {
+    let Some(auth) = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+    else {
         return false;
     };
     let (scheme, bearer) = auth.split_once(' ').unwrap_or((auth, ""));
@@ -71,7 +74,11 @@ pub fn safe_next(next: &str) -> &str {
 
 /// `/login` is open; `/api/*` answers 401 JSON without auth; everything else
 /// (the SPA) redirects to `/login?next=…`.
-pub async fn site_password_gate(State(state): State<AppState>, req: Request, next: Next) -> Response {
+pub async fn site_password_gate(
+    State(state): State<AppState>,
+    req: Request,
+    next: Next,
+) -> Response {
     let path = req.uri().path();
     if path == "/login" || API_AUTH_EXEMPT.contains(&path) {
         return next.run(req).await;
@@ -202,13 +209,23 @@ pub struct LoginForm {
 }
 
 /// `POST /login` — check the password and set the browser-session auth cookie.
-pub async fn login_submit(State(state): State<AppState>, ApiForm(form): ApiForm<LoginForm>) -> Response {
+pub async fn login_submit(
+    State(state): State<AppState>,
+    ApiForm(form): ApiForm<LoginForm>,
+) -> Response {
     let target = safe_next(form.next.as_deref().unwrap_or("/"));
     if !ct_eq(&form.password, &state.site_password) {
-        return (StatusCode::UNAUTHORIZED, render_login(target, Some("Wrong password."))).into_response();
+        return (
+            StatusCode::UNAUTHORIZED,
+            render_login(target, Some("Wrong password.")),
+        )
+            .into_response();
     }
     // No Max-Age/Expires: a browser-session cookie.
-    let cookie = format!("{COOKIE_NAME}={}; HttpOnly; Path=/; SameSite=Lax", state.auth_token);
+    let cookie = format!(
+        "{COOKIE_NAME}={}; HttpOnly; Path=/; SameSite=Lax",
+        state.auth_token
+    );
     ([(header::SET_COOKIE, cookie)], Redirect::to(target)).into_response()
 }
 
@@ -233,7 +250,10 @@ mod tests {
 
     #[test]
     fn escape_html_escapes_attribute_breakers() {
-        assert_eq!(escape_html(r#""><script>&'"#), "&quot;&gt;&lt;script&gt;&amp;&#x27;");
+        assert_eq!(
+            escape_html(r#""><script>&'"#),
+            "&quot;&gt;&lt;script&gt;&amp;&#x27;"
+        );
     }
 
     #[tokio::test]
@@ -251,7 +271,10 @@ mod tests {
         assert_eq!(response.status(), StatusCode::SEE_OTHER);
         assert_eq!(response.headers()[header::LOCATION], "/stations");
         let set_cookie = response.headers()[header::SET_COOKIE].to_str().unwrap();
-        assert!(set_cookie.starts_with(&format!("{COOKIE_NAME}={}", expected_token("test-password"))));
+        assert!(set_cookie.starts_with(&format!(
+            "{COOKIE_NAME}={}",
+            expected_token("test-password")
+        )));
         assert!(set_cookie.contains("HttpOnly"));
         assert!(!set_cookie.contains("Max-Age"));
         assert!(!set_cookie.to_lowercase().contains("expires="));
@@ -306,7 +329,10 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-        assert_eq!(body_json(response).await, serde_json::json!({ "detail": "wrong_password" }));
+        assert_eq!(
+            body_json(response).await,
+            serde_json::json!({ "detail": "wrong_password" })
+        );
     }
 
     #[tokio::test]
@@ -319,7 +345,10 @@ mod tests {
             }
             let response = app.oneshot(req.body(Body::empty()).unwrap()).await.unwrap();
             assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-            assert_eq!(body_json(response).await, serde_json::json!({ "detail": "unauthenticated" }));
+            assert_eq!(
+                body_json(response).await,
+                serde_json::json!({ "detail": "unauthenticated" })
+            );
         }
     }
 
@@ -331,23 +360,35 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::SEE_OTHER);
-        assert_eq!(response.headers()[header::LOCATION], "/login?next=%2Fplayer%2F3%3Ft%3D1");
+        assert_eq!(
+            response.headers()[header::LOCATION],
+            "/login?next=%2Fplayer%2F3%3Ft%3D1"
+        );
     }
 
     #[tokio::test]
     async fn login_page_is_public_and_escapes_next() {
         for (query, expected) in [
-            ("?next=%2Fplayer%2F3%3Fa%3D1%26b%3D%22", r#"value="/player/3?a=1&amp;b=&quot;""#),
+            (
+                "?next=%2Fplayer%2F3%3Fa%3D1%26b%3D%22",
+                r#"value="/player/3?a=1&amp;b=&quot;""#,
+            ),
             ("?next=%2F%2Fevil.example", r#"value="/""#),
             ("", r#"value="/""#),
         ] {
             let app = crate::server::router(test_state());
             let response = app
-                .oneshot(Request::get(format!("/login{query}")).body(Body::empty()).unwrap())
+                .oneshot(
+                    Request::get(format!("/login{query}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
                 .await
                 .unwrap();
             assert_eq!(response.status(), StatusCode::OK);
-            let body = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
             let html = String::from_utf8(body.to_vec()).unwrap();
             assert!(html.contains(expected), "{query}: {html}");
             assert!(!html.contains(r#"class="error""#));
@@ -356,12 +397,17 @@ mod tests {
 
     #[tokio::test]
     async fn authenticated_ui_route_reaches_the_frontend_handler() {
-        let response = crate::test_support::authed_request(Request::get("/stations").body(Body::empty()).unwrap()).await;
+        let response = crate::test_support::authed_request(
+            Request::get("/stations").body(Body::empty()).unwrap(),
+        )
+        .await;
         // Dev builds (like `cargo test`) embed no bundle and say so.
         #[cfg(not(embed_frontend))]
         {
             assert_eq!(response.status(), StatusCode::NOT_FOUND);
-            let body = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
             assert!(String::from_utf8_lossy(&body).contains("frontend is not embedded"));
         }
         #[cfg(embed_frontend)]
@@ -387,18 +433,28 @@ mod tests {
     fn bearer_and_cookie_both_authenticate() {
         let token = expected_token("test-password");
         let mut headers = HeaderMap::new();
-        headers.insert(header::AUTHORIZATION, format!("bearer {token}").parse().unwrap());
+        headers.insert(
+            header::AUTHORIZATION,
+            format!("bearer {token}").parse().unwrap(),
+        );
         assert!(is_authenticated(&headers, &token));
 
         let mut headers = HeaderMap::new();
-        headers.insert(header::COOKIE, format!("a=b; {COOKIE_NAME}={token}").parse().unwrap());
+        headers.insert(
+            header::COOKIE,
+            format!("a=b; {COOKIE_NAME}={token}").parse().unwrap(),
+        );
         assert!(is_authenticated(&headers, &token));
 
         let mut headers = HeaderMap::new();
         headers.insert(header::COOKIE, format!("{COOKIE_NAME}=").parse().unwrap());
         assert!(!is_authenticated(&headers, &token));
 
-        for auth in [format!("Basic {token}"), "Bearer".to_string(), format!("Bearer {token}x")] {
+        for auth in [
+            format!("Basic {token}"),
+            "Bearer".to_string(),
+            format!("Bearer {token}x"),
+        ] {
             let mut headers = HeaderMap::new();
             headers.insert(header::AUTHORIZATION, auth.parse().unwrap());
             assert!(!is_authenticated(&headers, &token), "{auth}");
