@@ -341,6 +341,9 @@ function EpisodePlayer({ episode }: { episode: Episode }) {
       audioRef.current?.play().catch(() => {})
     })
     s.setActionHandler('pause', () => {
+      // While a fallback stream loads the element is already paused, so
+      // pause() fires no pause event to cancel the pending resume.
+      resumeAfterLoadRef.current = false
       audioRef.current?.pause()
     })
     s.setActionHandler('seekbackward', () => seekRelative(-15))
