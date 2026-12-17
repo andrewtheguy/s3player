@@ -25,6 +25,29 @@ export async function getCachedAudio(episodeId: number): Promise<Blob | null> {
   return null
 }
 
+/** Drop an episode's cached file, e.g. one the browser cannot decode. */
+export async function deleteCachedAudio(episodeId: number): Promise<void> {
+  const cache = await caches.open(CACHE_NAME)
+  await cache.delete(cacheKey(episodeId))
+}
+
+/**
+ * Make this episode the only one cached, putting back the file this tab is
+ * playing if another tab has since replaced it.
+ */
+export async function keepOnlyCachedAudio(
+  episodeId: number,
+  blob: Blob,
+): Promise<void> {
+  await purgeAudioCacheExcept(episodeId)
+  const cache = await caches.open(CACHE_NAME)
+  if (await cache.match(cacheKey(episodeId))) return
+  await cache.put(
+    cacheKey(episodeId),
+    new Response(blob, { headers: { 'Content-Type': blob.type } }),
+  )
+}
+
 /** Drop every cached file except this episode's. */
 export async function purgeAudioCacheExcept(episodeId: number): Promise<void> {
   const cache = await caches.open(CACHE_NAME)

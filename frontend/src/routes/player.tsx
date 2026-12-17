@@ -7,8 +7,10 @@ import type { Chapter, Episode, EpisodeDetail } from '@/lib/api'
 import { playerApi } from '@/lib/api'
 import {
   audioStreamUrl,
+  deleteCachedAudio,
   downloadAudio,
   getCachedAudio,
+  keepOnlyCachedAudio,
   purgeAudioCacheExcept,
 } from '@/lib/audio-cache'
 import { getEpisodeFileName } from '@/lib/episode-path'
@@ -70,6 +72,9 @@ function EpisodePlayer({ episode }: { episode: Episode }) {
   const [playingFromCache, setPlayingFromCache] = useState(false)
   const pendingSrcRef = useRef<string | null>(null)
   const swapPositionRef = useRef<number | null>(null)
+  // The local copy this player has, kept to put it back in the cache if another
+  // tab replaced it there (see the reconcile effect below).
+  const cachedBlobRef = useRef<Blob | null>(null)
 
   const session = usePlayerSession()
   const {
@@ -184,6 +189,7 @@ function EpisodePlayer({ episode }: { episode: Episode }) {
       .then((cached) => {
         if (cancelled) return
         if (cached) {
+          cachedBlobRef.current = cached
           setAudioSrc(toObjectUrl(cached))
           setPlayingFromCache(true)
           setCacheState({ kind: 'cached' })
@@ -220,6 +226,7 @@ function EpisodePlayer({ episode }: { episode: Episode }) {
           },
         )
         if (controller.signal.aborted) return
+        cachedBlobRef.current = blob
         pendingSrcRef.current = toObjectUrl(blob)
         setCacheState({ kind: 'cached' })
         swapToCachedIfPaused()
@@ -236,6 +243,19 @@ function EpisodePlayer({ episode }: { episode: Episode }) {
       )
     }
   }, [shouldDownload, episode.id, toObjectUrl, swapToCachedIfPaused])
+
+  // A tab that already has the local copy still owns the single-episode cache
+  // once it starts playback: another tab may have replaced this episode's file
+  // with its own since this one loaded.
+  const shouldKeepCached =
+    cacheState.kind === 'cached' && sessionStatus === 'active'
+  useEffect(() => {
+    const blob = cachedBlobRef.current
+    if (!shouldKeepCached || !blob) return
+    keepOnlyCachedAudio(episode.id, blob).catch((err: unknown) => {
+      console.warn('Audio cache reconcile failed', err)
+    })
+  }, [shouldKeepCached, episode.id])
 
   // The playback position, including while a swapped-in source is loading and
   // the element briefly reports 0.
@@ -293,11 +313,11 @@ function EpisodePlayer({ episode }: { episode: Episode }) {
     (seconds: number) => {
       const audio = audioRef.current
       if (!audio || isBlocked) return
-      seekTo(
-        Math.max(0, Math.min(audio.duration || 0, currentPosition() + seconds)),
-      )
+      // The duration state, not audio.duration: that is NaN while a swapped-in
+      // source loads, and would clamp the seek to 0.
+      seekTo(Math.max(0, Math.min(duration || 0, currentPosition() + seconds)))
     },
-    [isBlocked, currentPosition, seekTo],
+    [isBlocked, duration, currentPosition, seekTo],
   )
 
   const handleSeek = (value: number[]) => {
@@ -460,6 +480,20 @@ function EpisodePlayer({ episode }: { episode: Episode }) {
           setReplayConfirmNeeded(true)
         }}
         onSeeked={(e) => setCurrentTime(e.currentTarget.currentTime)}
+        onError={() => {
+          // A local copy the browser cannot load: drop it and stream for the
+          // rest of this visit. A stream that fails too is left as it is.
+          if (!playingFromCache) return
+          swapPositionRef.current = currentPosition()
+          cachedBlobRef.current = null
+          pendingSrcRef.current = null
+          deleteCachedAudio(episode.id).catch((err: unknown) => {
+            console.warn('Could not drop the unreadable cached audio', err)
+          })
+          setPlayingFromCache(false)
+          setCacheState({ kind: 'failed' })
+          setAudioSrc(audioStreamUrl(episode.id))
+        }}
       >
         <track kind="captions" />
       </audio>
@@ -775,7 +809,7 @@ function CacheStatus({
         : 'Downloaded. Switches to the local copy when paused.'
       break
     case 'failed':
-      text = 'Could not download a local copy; streaming instead.'
+      text = 'No usable local copy; streaming instead.'
       break
   }
   return (
