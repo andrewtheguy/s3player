@@ -135,9 +135,14 @@ The indexer is safe to re-run: every write is an upsert or a conditional update.
 
 In release builds the SPA is embedded in the binary and served by `assets::static_handler`, which answers any path that is not a bundled file with `index.html`. That is how deep links survive a hard refresh.
 
+### Secure context
+
+`frontend/src/preflight.ts` runs before React mounts and refuses to start the SPA outside a secure context, rendering a plain-DOM message with the page's origin. The audio cache needs Cache Storage, which browsers only expose in a secure context; refusing once keeps every other module free of a fallback path. The server speaks plain HTTP, so the secure context comes from how the page is reached: loopback (`localhost`, `127.0.0.1`, `[::1]`, any `.localhost` name) or a TLS-terminating reverse proxy. A LAN address over plain `http://` is refused. The server-rendered `/login` form is not part of the SPA and still loads.
+
 ### Data layer
 
 - **`frontend/src/lib/api.ts`** — `apiFetch` (GET), `apiPostJson` (POST), and `apiDelete` (DELETE) wrap `fetch` and on 401 redirect to `/login?next=…`. `playerApi` is a small typed object exposing `claim`, `validate`, `progress` (carries `completed`), `getProgress`, `deleteProgress`.
+- **`lib/audio-cache.ts`** — single-episode audio cache in Cache Storage (`s3player-audio`), matching the Apple app: opening a player page plays the local copy if this episode is cached, else streams. Once the tab's player session is active, every other episode's file is dropped and the whole file downloads alongside the stream; the player swaps to the local copy at the same position the next time it is paused. A tab that starts playback with the local copy already loaded drops any other episode cached since, but does not put its own copy back if another tab replaced it: it keeps playing from memory, and the next visit downloads again. A local copy the browser cannot load is dropped and the page streams for the rest of the visit, resuming playback if it was playing.
 - **`useFetch<T>(path)`** (`lib/use-fetch.ts`) — drop-in `{ data, error, loading }` hook used by every list page.
 - **`usePlayerSession(episodeId)`** (`lib/playerSession.ts`) — owns the player session lifecycle:
   - On a fresh tab, starts inactive so opening a player page does not displace another device. The user must explicitly start playback, which calls `claim()`.

@@ -53,6 +53,11 @@ s3player index                  # one-shot S3 → Postgres indexer
 s3player index --overwrite      # also rewrite already-indexed episodes from their sidecars
 ```
 
+The web UI requires a secure context: reach it over HTTPS (a TLS-terminating
+reverse proxy), at `http://localhost`, or through an SSH tunnel to localhost.
+A LAN address over plain HTTP is refused, because the player caches the
+playing episode in browser storage that only secure contexts get.
+
 The Docker image defaults `SERVER_HOST=0.0.0.0` so the container is reachable;
 its command is `s3player server`, overridable at run time (e.g. `s3player index`).
 
