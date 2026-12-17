@@ -105,6 +105,11 @@ publishes them as a GitHub release, and pushes multi-arch images to
 `ghcr.io/andrewtheguy/s3player`. Dispatching from a branch other than `main`
 marks the release as a prerelease and skips the `latest` image tag.
 
+The macOS build runs on the organization's self-hosted `macvm` runners by
+default. Pick `mac_runner` = `macos-latest` when starting the run to use
+GitHub's Macs instead: when the self-hosted runners are down, and for a run
+from a branch other than `main`, which the `macvm` runner group does not serve.
+
 `./build-docker.sh` builds both Linux binaries locally via Docker into `tmp/`.
 
 ## Auth
