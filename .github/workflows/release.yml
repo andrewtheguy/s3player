@@ -17,6 +17,10 @@ concurrency:
   group: release
   cancel-in-progress: false
 
+permissions:
+  contents: write
+  packages: write
+
 env:
   GHCR_IMAGE: ghcr.io/andrewtheguy/s3player
 
@@ -24,6 +28,7 @@ jobs:
   prepare:
     runs-on: ubuntu-latest
     outputs:
+      version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
       is_prerelease: ${{ steps.version.outputs.is_prerelease }}
     steps:
@@ -32,31 +37,52 @@ jobs:
 
       - name: Determine and validate version
         id: version
+        run: |
+          # Real TOML parse + semver check, not grep/sed.
+          VERSION=$(python3 -c '
+          import re, sys, tomllib
+          with open("Cargo.toml", "rb") as f:
+              version = tomllib.load(f)["package"]["version"]
+          if not re.fullmatch(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?", version):
+              sys.exit(f"invalid version in Cargo.toml: {version!r}")
+          print(version)
+          ')
+          TAG="v${VERSION}"
+          echo "Release tag: ${TAG}"
+          IS_PRERELEASE="false"
+          [ "$GITHUB_REF_NAME" = "main" ] || IS_PRERELEASE="true"
+          {
+            echo "version=${VERSION}"
+            echo "tag=${TAG}"
+            echo "is_prerelease=${IS_PRERELEASE}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Abort if tag already exists
+        run: |
+          if git ls-remote --tags origin "refs/tags/${{ steps.version.outputs.tag }}" | grep -q .; then
+            echo "::error::Tag ${{ steps.version.outputs.tag }} already exists on remote. Bump the version in Cargo.toml first."
+            exit 1
+          fi
+
+      - name: Create draft release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          VERSION=$(grep -m1 '^version = ' Cargo.toml | sed 's/version = "\(.*\)"/\1/')
-          if [ -z "$VERSION" ]; then
-            echo "Could not determine version from Cargo.toml" >&2
-            exit 1
+          # Clean up any leftover draft from a previous failed run with the same
+          # version. A draft release doesn't create the git tag on the remote, so
+          # a stale draft is the only thing that can collide here (real published
+          # tags are caught by the step above).
+          if gh release view "${{ steps.version.outputs.tag }}" --json isDraft --jq '.isDraft' 2>/dev/null | grep -qx true; then
+            echo "Deleting stale draft release ${{ steps.version.outputs.tag }}"
+            gh release delete "${{ steps.version.outputs.tag }}" --yes
           fi
-
-          TAG="v${VERSION}"
-          echo "Release tag: ${TAG}"
-
-          if gh api "repos/${GH_REPO}/git/ref/tags/${TAG}" >/dev/null 2>&1; then
-            echo "Tag ${TAG} already exists. Bump the version in Cargo.toml before releasing." >&2
-            exit 1
-          fi
-
-          IS_PRERELEASE="false"
-          if [ "$GITHUB_REF_NAME" != "main" ]; then
-            IS_PRERELEASE="true"
-          fi
-
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "is_prerelease=${IS_PRERELEASE}" >> "$GITHUB_OUTPUT"
+          gh release create "${{ steps.version.outputs.tag }}" \
+            --draft \
+            --target "${{ github.sha }}" \
+            --title "${{ steps.version.outputs.tag }}" \
+            --generate-notes \
+            ${{ steps.version.outputs.is_prerelease == 'true' && '--prerelease' || '' }}
 
   # Built once and embedded by every target via S3PLAYER_PREBUILT_FRONTEND.
   build-frontend:
@@ -87,14 +113,10 @@ jobs:
         include:
           - runner: ubuntu-latest
             arch: x86_64
-            docker_platform: linux/amd64
           - runner: ubuntu-24.04-arm
             arch: arm64
-            docker_platform: linux/arm64
 
     runs-on: ${{ matrix.runner }}
-    permissions:
-      packages: write
 
     steps:
       - name: Checkout
@@ -127,21 +149,6 @@ jobs:
         with:
           name: s3player-linux-${{ matrix.arch }}
           path: target/release/s3player-linux-${{ matrix.arch }}
-
-      - name: Log in to GHCR
-        uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build and push Docker image (using pre-built binary)
-        run: |
-          TAG=${{ needs.prepare.outputs.tag }}
-          # Copy binary to build context root for Dockerfile
-          cp target/release/s3player-linux-${{ matrix.arch }} s3player
-          docker build --target runtime-prebuilt -t ${{ env.GHCR_IMAGE }}:${TAG}-${{ matrix.arch }} .
-          docker push ${{ env.GHCR_IMAGE }}:${TAG}-${{ matrix.arch }}
 
   build-macos:
     needs: [prepare, build-frontend]
@@ -197,10 +204,6 @@ jobs:
   release:
     needs: [prepare, build-linux, build-macos]
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      packages: write
-
     steps:
       - name: Download all artifacts
         uses: actions/download-artifact@v8
@@ -209,35 +212,106 @@ jobs:
           pattern: s3player-*
           merge-multiple: true
 
-      - name: Create release
-        uses: softprops/action-gh-release@v3
-        with:
-          tag_name: ${{ needs.prepare.outputs.tag }}
-          target_commitish: ${{ github.sha }}
-          name: ${{ needs.prepare.outputs.tag }}
-          files: artifacts/*
-          prerelease: ${{ needs.prepare.outputs.is_prerelease == 'true' }}
+      - name: List artifacts
+        run: ls -la artifacts/
 
-      - name: Log in to GHCR
-        uses: docker/login-action@v4
+      - name: Upload artifacts to draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release upload "${{ needs.prepare.outputs.tag }}" artifacts/s3player-* --clobber
+
+      - name: Publish release (remove draft, creates the tag)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release edit "${{ needs.prepare.outputs.tag }}" --draft=false
+
+  # Container images, built only once the release is published so a pushed image
+  # tag always corresponds to a real release. Nothing is compiled here: each
+  # arch's image wraps the release binary built above, on a native runner of its
+  # arch, and is smoke-tested before it is pushed.
+  docker:
+    needs: [prepare, release]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    env:
+      IMAGE_TAG: ${{ needs.prepare.outputs.tag }}-${{ matrix.arch }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Download the release binary
+        uses: actions/download-artifact@v8
+        with:
+          name: s3player-linux-${{ matrix.arch }}
+          path: tmp/bin
+
+      - name: Stage the binary in the build context
+        run: |
+          # The runtime-prebuilt stage copies ./s3player from the context root.
+          cp "tmp/bin/s3player-linux-${{ matrix.arch }}" s3player
+          chmod +x s3player
+
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          password: ${{ github.token }}
 
-      - name: Create and push multi-arch manifest
+      - name: Build image
+        run: docker build --target runtime-prebuilt --tag "${GHCR_IMAGE}:${IMAGE_TAG}" .
+
+      - name: Smoke test the image
         run: |
-          TAG=${{ needs.prepare.outputs.tag }}
-          # Create manifest combining both architectures
-          docker manifest create ${{ env.GHCR_IMAGE }}:${TAG} \
-            ${{ env.GHCR_IMAGE }}:${TAG}-x86_64 \
-            ${{ env.GHCR_IMAGE }}:${TAG}-arm64
-          docker manifest push ${{ env.GHCR_IMAGE }}:${TAG}
+          # Proves the release binary runs on the image's base (a glibc mismatch
+          # would only surface here) and is the version being published.
+          got=$(docker run --rm "${GHCR_IMAGE}:${IMAGE_TAG}" s3player --version)
+          echo "image reports: ${got}"
+          [ "$got" = "s3player ${{ needs.prepare.outputs.version }}" ] || {
+            echo "::error::expected 's3player ${{ needs.prepare.outputs.version }}'"
+            exit 1
+          }
 
-          # Only tag as latest on non-prerelease (main branch) builds
-          if [ "${{ needs.prepare.outputs.is_prerelease }}" = "false" ]; then
-            docker manifest create ${{ env.GHCR_IMAGE }}:latest \
-              ${{ env.GHCR_IMAGE }}:${TAG}-x86_64 \
-              ${{ env.GHCR_IMAGE }}:${TAG}-arm64
-            docker manifest push ${{ env.GHCR_IMAGE }}:latest
-          fi
+      - name: Push image
+        run: docker push "${GHCR_IMAGE}:${IMAGE_TAG}"
+
+  # The per-arch tags above are plumbing; this is the tag users pull.
+  docker-manifest:
+    needs: [prepare, docker]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Create and push the multi-arch manifest
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          # imagetools rather than `docker manifest create`, which refuses a
+          # source that is itself an index: a runner whose docker keeps images
+          # in containerd's store pushes one, the image beside its build
+          # attestation.
+          docker buildx imagetools create --tag "${GHCR_IMAGE}:${TAG}" \
+            "${GHCR_IMAGE}:${TAG}-x86_64" \
+            "${GHCR_IMAGE}:${TAG}-arm64"
+
+      # A prerelease is never `latest`: it is built off a non-main branch.
+      - name: Point latest at this release
+        if: needs.prepare.outputs.is_prerelease == 'false'
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          docker buildx imagetools create --tag "${GHCR_IMAGE}:latest" \
+            "${GHCR_IMAGE}:${TAG}-x86_64" \
+            "${GHCR_IMAGE}:${TAG}-arm64"
