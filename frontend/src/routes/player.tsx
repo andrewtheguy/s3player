@@ -466,6 +466,8 @@ function EpisodePlayer({ episode }: { episode: Episode }) {
         }}
         onPause={() => {
           setIsPlaying(false)
+          // A pause after a fallback to the stream outranks resuming it.
+          resumeAfterLoadRef.current = false
           if (justMarkedCompletedRef.current) {
             justMarkedCompletedRef.current = false
           } else if (sessionStatus === 'active') {
