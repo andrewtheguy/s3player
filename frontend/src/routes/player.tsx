@@ -9,7 +9,6 @@ import {
   audioStreamUrl,
   downloadAudio,
   getCachedAudio,
-  isAudioCacheSupported,
   purgeAudioCacheExcept,
 } from '@/lib/audio-cache'
 import { getEpisodeFileName } from '@/lib/episode-path'
@@ -48,7 +47,6 @@ function findChapterIndex(chapters: Chapter[], ms: number): number {
 
 type CacheState =
   | { kind: 'checking' }
-  | { kind: 'unsupported' }
   | { kind: 'streaming' }
   | { kind: 'downloading'; fraction: number }
   | { kind: 'cached' }
@@ -177,11 +175,6 @@ function EpisodePlayer({ episode }: { episode: Episode }) {
   // stream. Opening a page only reads the cache; nothing is downloaded or
   // dropped until playback starts here.
   useEffect(() => {
-    if (!isAudioCacheSupported()) {
-      setAudioSrc(audioStreamUrl(episode.id))
-      setCacheState({ kind: 'unsupported' })
-      return
-    }
     let cancelled = false
     void getCachedAudio(episode.id)
       .catch((err: unknown) => {
@@ -771,7 +764,6 @@ function CacheStatus({
   let text: string
   switch (state.kind) {
     case 'checking':
-    case 'unsupported':
     case 'streaming':
       return null
     case 'downloading':

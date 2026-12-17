@@ -1,8 +1,8 @@
 // Single-episode audio cache, the web counterpart of the Apple app's
 // AudioDownloader: the episode being played is downloaded whole into Cache
 // Storage, every other episode's file is dropped, and the copy survives
-// reloads and browser restarts. Cache Storage only exists in secure contexts
-// (HTTPS or localhost); elsewhere the player just streams.
+// reloads and browser restarts. Cache Storage only exists in a secure context,
+// which preflight.ts requires before the app starts.
 
 const CACHE_NAME = 's3player-audio'
 
@@ -12,10 +12,6 @@ export function audioStreamUrl(episodeId: number): string {
 
 function cacheKey(episodeId: number): string {
   return `/audio-cache/${episodeId}`
-}
-
-export function isAudioCacheSupported(): boolean {
-  return typeof caches !== 'undefined'
 }
 
 /** The cached file for an episode, or null when it has none. */
