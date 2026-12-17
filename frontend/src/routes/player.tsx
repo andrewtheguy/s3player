@@ -5,6 +5,13 @@ import { ChapterSummaries } from '@/components/chapter-summaries'
 import { Slider } from '@/components/ui/slider'
 import type { Chapter, Episode, EpisodeDetail } from '@/lib/api'
 import { playerApi } from '@/lib/api'
+import {
+  audioStreamUrl,
+  downloadAudio,
+  getCachedAudio,
+  isAudioCacheSupported,
+  purgeAudioCacheExcept,
+} from '@/lib/audio-cache'
 import { getEpisodeFileName } from '@/lib/episode-path'
 import type { PlayerSessionStatus } from '@/lib/playerSession'
 import { usePlayerSession } from '@/lib/playerSession'
@@ -39,6 +46,14 @@ function findChapterIndex(chapters: Chapter[], ms: number): number {
   return -1
 }
 
+type CacheState =
+  | { kind: 'checking' }
+  | { kind: 'unsupported' }
+  | { kind: 'streaming' }
+  | { kind: 'downloading'; fraction: number }
+  | { kind: 'cached' }
+  | { kind: 'failed' }
+
 function EpisodePlayer({ episode }: { episode: Episode }) {
   const audioRef = useRef<HTMLAudioElement>(null)
   const [isPlaying, setIsPlaying] = useState(false)
@@ -47,6 +62,16 @@ function EpisodePlayer({ episode }: { episode: Episode }) {
   const [isLoaded, setIsLoaded] = useState(false)
   const initialPositionMsRef = useRef<number | null>(null)
   const seededInitialPosRef = useRef(false)
+
+  // The <audio> source: the local copy when this episode is cached, else the
+  // stream while the local copy downloads. A finished download is held in
+  // pendingSrcRef until the audio is paused, then swapped in at the same
+  // position; swapPositionRef holds that position until the new source loads.
+  const [audioSrc, setAudioSrc] = useState<string | null>(null)
+  const [cacheState, setCacheState] = useState<CacheState>({ kind: 'checking' })
+  const [playingFromCache, setPlayingFromCache] = useState(false)
+  const pendingSrcRef = useRef<string | null>(null)
+  const swapPositionRef = useRef<number | null>(null)
 
   const session = usePlayerSession()
   const {
@@ -121,6 +146,118 @@ function EpisodePlayer({ episode }: { episode: Episode }) {
     }
   }, [episode.id, trySeedInitialPosition])
 
+  // Switch from the stream to the downloaded copy, but only while paused and
+  // not at the end: changing the source drops the element's queued events,
+  // which would lose an `ended` that completes the episode.
+  const swapToCachedIfPaused = useCallback(() => {
+    const audio = audioRef.current
+    const next = pendingSrcRef.current
+    if (!audio || !next || !audio.paused || audio.ended) return
+    pendingSrcRef.current = null
+    swapPositionRef.current = audio.currentTime
+    setAudioSrc(next)
+    setPlayingFromCache(true)
+  }, [])
+
+  // Revoke every object URL this player made when it goes away.
+  const objectUrlsRef = useRef<string[]>([])
+  useEffect(() => {
+    const urls = objectUrlsRef.current
+    return () => {
+      for (const url of urls) URL.revokeObjectURL(url)
+    }
+  }, [])
+  const toObjectUrl = useCallback((blob: Blob) => {
+    const url = URL.createObjectURL(blob)
+    objectUrlsRef.current.push(url)
+    return url
+  }, [])
+
+  // Pick the source: the local copy when this episode is cached, else the
+  // stream. Opening a page only reads the cache; nothing is downloaded or
+  // dropped until playback starts here.
+  useEffect(() => {
+    if (!isAudioCacheSupported()) {
+      setAudioSrc(audioStreamUrl(episode.id))
+      setCacheState({ kind: 'unsupported' })
+      return
+    }
+    let cancelled = false
+    void getCachedAudio(episode.id)
+      .catch((err: unknown) => {
+        console.warn('Audio cache lookup failed; streaming instead', err)
+        return null
+      })
+      .then((cached) => {
+        if (cancelled) return
+        if (cached) {
+          setAudioSrc(toObjectUrl(cached))
+          setPlayingFromCache(true)
+          setCacheState({ kind: 'cached' })
+        } else {
+          setAudioSrc(audioStreamUrl(episode.id))
+          setCacheState({ kind: 'streaming' })
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [episode.id, toObjectUrl])
+
+  // Once this tab owns the player and the episode is streaming, keep only this
+  // episode cached, as the Apple app does: drop the others and download the
+  // whole file alongside the stream. Losing the session aborts the download.
+  const isStreaming =
+    cacheState.kind === 'streaming' || cacheState.kind === 'downloading'
+  const shouldDownload = isStreaming && sessionStatus === 'active'
+  useEffect(() => {
+    if (!shouldDownload) return
+    const controller = new AbortController()
+    void (async () => {
+      setCacheState({ kind: 'downloading', fraction: 0 })
+      try {
+        await purgeAudioCacheExcept(episode.id)
+        const blob = await downloadAudio(
+          episode.id,
+          controller.signal,
+          (fraction) => {
+            if (!controller.signal.aborted) {
+              setCacheState({ kind: 'downloading', fraction })
+            }
+          },
+        )
+        if (controller.signal.aborted) return
+        pendingSrcRef.current = toObjectUrl(blob)
+        setCacheState({ kind: 'cached' })
+        swapToCachedIfPaused()
+      } catch (err) {
+        if (controller.signal.aborted) return
+        console.warn('Audio download failed; streaming instead', err)
+        setCacheState({ kind: 'failed' })
+      }
+    })()
+    return () => {
+      controller.abort()
+      setCacheState((prev) =>
+        prev.kind === 'downloading' ? { kind: 'streaming' } : prev,
+      )
+    }
+  }, [shouldDownload, episode.id, toObjectUrl, swapToCachedIfPaused])
+
+  // The playback position, including while a swapped-in source is loading and
+  // the element briefly reports 0.
+  const currentPosition = useCallback((): number => {
+    return swapPositionRef.current ?? audioRef.current?.currentTime ?? 0
+  }, [])
+
+  const seekTo = useCallback((seconds: number) => {
+    const audio = audioRef.current
+    if (!audio) return
+    swapPositionRef.current = null
+    audio.currentTime = seconds
+    setCurrentTime(seconds)
+  }, [])
+
   const finiteDurationMs = useCallback((): number | null => {
     const audio = audioRef.current
     if (!audio) return null
@@ -130,12 +267,11 @@ function EpisodePlayer({ episode }: { episode: Episode }) {
 
   const saveProgress = useCallback(
     async (completed = false) => {
-      const audio = audioRef.current
-      if (!audio) return
-      const positionMs = Math.round(audio.currentTime * 1000)
+      if (!audioRef.current) return
+      const positionMs = Math.round(currentPosition() * 1000)
       await postProgress(episode.id, positionMs, finiteDurationMs(), completed)
     },
-    [episode.id, finiteDurationMs, postProgress],
+    [episode.id, currentPosition, finiteDurationMs, postProgress],
   )
 
   const handleMarkCompleted = useCallback(async () => {
@@ -164,28 +300,23 @@ function EpisodePlayer({ episode }: { episode: Episode }) {
     (seconds: number) => {
       const audio = audioRef.current
       if (!audio || isBlocked) return
-      const target = Math.max(
-        0,
-        Math.min(audio.duration || 0, audio.currentTime + seconds),
+      seekTo(
+        Math.max(0, Math.min(audio.duration || 0, currentPosition() + seconds)),
       )
-      audio.currentTime = target
-      setCurrentTime(target)
     },
-    [isBlocked],
+    [isBlocked, currentPosition, seekTo],
   )
 
   const handleSeek = (value: number[]) => {
-    const audio = audioRef.current
     const next = value[0]
-    if (!audio || isBlocked || !Number.isFinite(next)) return
-    audio.currentTime = next
-    setCurrentTime(next)
+    if (isBlocked || !Number.isFinite(next)) return
+    seekTo(next)
   }
 
   function jumpTo(chapter: Chapter) {
     const audio = audioRef.current
     if (!audio || isBlocked) return
-    audio.currentTime = chapter.start / 1000
+    seekTo(chapter.start / 1000)
     const idx = chapters.indexOf(chapter)
     if (idx >= 0) setSelectedChapterIndex(idx)
     audio.play().catch(() => {})
@@ -271,14 +402,10 @@ function EpisodePlayer({ episode }: { episode: Episode }) {
   }, [episode.id, claim])
 
   const handleReplayConfirm = useCallback(() => {
-    const audio = audioRef.current
-    if (audio) {
-      audio.currentTime = 0
-      setCurrentTime(0)
-    }
+    seekTo(0)
     initialPositionMsRef.current = 0
     setReplayConfirmNeeded(false)
-  }, [])
+  }, [seekTo])
 
   const toggleSeekMode = () => {
     setSeekMode((prev) => {
@@ -296,13 +423,23 @@ function EpisodePlayer({ episode }: { episode: Episode }) {
       <audio
         key={episode.id}
         ref={audioRef}
-        src={`/api/shows/episodes/${episode.id}/audio`}
+        src={audioSrc ?? undefined}
         preload="metadata"
         playsInline
-        onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+        onTimeUpdate={(e) => {
+          if (swapPositionRef.current != null) return
+          setCurrentTime(e.currentTarget.currentTime)
+        }}
         onLoadedMetadata={(e) => {
-          setDuration(e.currentTarget.duration)
+          const audio = e.currentTarget
+          setDuration(audio.duration)
           setIsLoaded(true)
+          const resumeAt = swapPositionRef.current
+          swapPositionRef.current = null
+          if (resumeAt != null && seededInitialPosRef.current) {
+            audio.currentTime = resumeAt
+            setCurrentTime(resumeAt)
+          }
           trySeedInitialPosition()
         }}
         onPlay={(e) => {
@@ -317,11 +454,10 @@ function EpisodePlayer({ episode }: { episode: Episode }) {
           setIsPlaying(false)
           if (justMarkedCompletedRef.current) {
             justMarkedCompletedRef.current = false
-            return
-          }
-          if (sessionStatus === 'active') {
+          } else if (sessionStatus === 'active') {
             void saveProgress()
           }
+          swapToCachedIfPaused()
         }}
         onEnded={() => {
           setIsPlaying(false)
@@ -409,6 +545,15 @@ function EpisodePlayer({ episode }: { episode: Episode }) {
             >
               Reconnecting… progress not saved.
             </p>
+          )}
+          <CacheStatus state={cacheState} playingFromCache={playingFromCache} />
+          {cacheState.kind === 'downloading' && (
+            <div className="mx-auto h-1 w-40 overflow-hidden rounded-full bg-muted">
+              <div
+                className="h-full bg-primary transition-[width]"
+                style={{ width: `${Math.round(cacheState.fraction * 100)}%` }}
+              />
+            </div>
           )}
           <div className="space-y-4">
             <div className="flex items-center justify-center gap-4">
@@ -613,6 +758,38 @@ function EpisodePlayer({ episode }: { episode: Episode }) {
         </>
       )}
     </div>
+  )
+}
+
+function CacheStatus({
+  state,
+  playingFromCache,
+}: {
+  state: CacheState
+  playingFromCache: boolean
+}) {
+  let text: string
+  switch (state.kind) {
+    case 'checking':
+    case 'unsupported':
+    case 'streaming':
+      return null
+    case 'downloading':
+      text = `Downloading a local copy… ${Math.round(state.fraction * 100)}%`
+      break
+    case 'cached':
+      text = playingFromCache
+        ? 'Playing from the local copy'
+        : 'Downloaded. Switches to the local copy when paused.'
+      break
+    case 'failed':
+      text = 'Could not download a local copy; streaming instead.'
+      break
+  }
+  return (
+    <p role="status" className="text-center text-xs text-muted-foreground">
+      {text}
+    </p>
   )
 }
 
