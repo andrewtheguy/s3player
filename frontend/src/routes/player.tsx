@@ -10,7 +10,6 @@ import {
   deleteCachedAudio,
   downloadAudio,
   getCachedAudio,
-  keepOnlyCachedAudio,
   purgeAudioCacheExcept,
 } from '@/lib/audio-cache'
 import { getEpisodeFileName } from '@/lib/episode-path'
@@ -72,9 +71,9 @@ function EpisodePlayer({ episode }: { episode: Episode }) {
   const [playingFromCache, setPlayingFromCache] = useState(false)
   const pendingSrcRef = useRef<string | null>(null)
   const swapPositionRef = useRef<number | null>(null)
-  // The local copy this player has, kept to put it back in the cache if another
-  // tab replaced it there (see the reconcile effect below).
-  const cachedBlobRef = useRef<Blob | null>(null)
+  // Set when an unreadable local copy is replaced by the stream mid-playback,
+  // so playback resumes once the stream loads.
+  const resumeAfterLoadRef = useRef(false)
 
   const session = usePlayerSession()
   const {
@@ -189,7 +188,6 @@ function EpisodePlayer({ episode }: { episode: Episode }) {
       .then((cached) => {
         if (cancelled) return
         if (cached) {
-          cachedBlobRef.current = cached
           setAudioSrc(toObjectUrl(cached))
           setPlayingFromCache(true)
           setCacheState({ kind: 'cached' })
@@ -226,7 +224,6 @@ function EpisodePlayer({ episode }: { episode: Episode }) {
           },
         )
         if (controller.signal.aborted) return
-        cachedBlobRef.current = blob
         pendingSrcRef.current = toObjectUrl(blob)
         setCacheState({ kind: 'cached' })
         swapToCachedIfPaused()
@@ -245,15 +242,15 @@ function EpisodePlayer({ episode }: { episode: Episode }) {
   }, [shouldDownload, episode.id, toObjectUrl, swapToCachedIfPaused])
 
   // A tab that already has the local copy still owns the single-episode cache
-  // once it starts playback: another tab may have replaced this episode's file
-  // with its own since this one loaded.
+  // once it starts playback, so it drops any episode another tab cached since.
+  // It does not put its own copy back if that tab replaced it: it keeps playing
+  // from memory, and the next visit downloads again.
   const shouldKeepCached =
     cacheState.kind === 'cached' && sessionStatus === 'active'
   useEffect(() => {
-    const blob = cachedBlobRef.current
-    if (!shouldKeepCached || !blob) return
-    keepOnlyCachedAudio(episode.id, blob).catch((err: unknown) => {
-      console.warn('Audio cache reconcile failed', err)
+    if (!shouldKeepCached) return
+    purgeAudioCacheExcept(episode.id).catch((err: unknown) => {
+      console.warn('Audio cache cleanup failed', err)
     })
   }, [shouldKeepCached, episode.id])
 
@@ -454,6 +451,10 @@ function EpisodePlayer({ episode }: { episode: Episode }) {
             setCurrentTime(resumeAt)
           }
           trySeedInitialPosition()
+          if (resumeAfterLoadRef.current) {
+            resumeAfterLoadRef.current = false
+            if (!isBlocked) audio.play().catch(() => {})
+          }
         }}
         onPlay={(e) => {
           if (isBlocked) {
@@ -485,8 +486,11 @@ function EpisodePlayer({ episode }: { episode: Episode }) {
           // rest of this visit. A stream that fails too is left as it is.
           if (!playingFromCache) return
           swapPositionRef.current = currentPosition()
-          cachedBlobRef.current = null
           pendingSrcRef.current = null
+          // Changing the source pauses without a pause event, so sync the
+          // playing state here and resume once the stream has loaded.
+          resumeAfterLoadRef.current = isPlaying
+          setIsPlaying(false)
           deleteCachedAudio(episode.id).catch((err: unknown) => {
             console.warn('Could not drop the unreadable cached audio', err)
           })
