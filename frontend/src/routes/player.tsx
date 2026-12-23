@@ -456,7 +456,8 @@ function EpisodePlayer({ episode }: { episode: EpisodeDetail }) {
           resumeAfterLoadRef.current = false
           if (justMarkedCompletedRef.current) {
             justMarkedCompletedRef.current = false
-          } else if (sessionStatus === 'active') {
+          } else if (sessionStatus === 'active' && !replayConfirmNeeded) {
+            // Until the replay is confirmed, a save would undo the completion.
             void saveProgress()
           }
           swapToCachedIfPaused()

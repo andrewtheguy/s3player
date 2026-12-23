@@ -108,6 +108,13 @@ export function useMediaSession({
     }
   }, [active])
 
+  // With no play handler the browser starts the audio itself on a media key.
+  useEffect(() => {
+    if (enabled || !('mediaSession' in navigator)) return
+    navigator.mediaSession.setActionHandler('play', () => {})
+    return () => navigator.mediaSession.setActionHandler('play', null)
+  }, [enabled])
+
   useEffect(() => {
     if (!active) return
     navigator.mediaSession.metadata = new MediaMetadata({
