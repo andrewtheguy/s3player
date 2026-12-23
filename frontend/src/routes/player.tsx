@@ -3,7 +3,7 @@ import { useParams } from 'react-router-dom'
 import { BreadcrumbTrail } from '@/components/breadcrumb-trail'
 import { ChapterSummaries } from '@/components/chapter-summaries'
 import { Slider } from '@/components/ui/slider'
-import type { Chapter, Episode, EpisodeDetail } from '@/lib/api'
+import type { Chapter, EpisodeDetail } from '@/lib/api'
 import { playerApi } from '@/lib/api'
 import {
   audioStreamUrl,
@@ -17,6 +17,7 @@ import type { PlayerSessionStatus } from '@/lib/playerSession'
 import { usePlayerSession } from '@/lib/playerSession'
 import { useDocumentTitle } from '@/lib/use-document-title'
 import { useFetch } from '@/lib/use-fetch'
+import { useMediaSession } from '@/lib/use-media-session'
 
 const PROGRESS_SAVE_INTERVAL_MS = 10_000
 
@@ -53,7 +54,7 @@ type CacheState =
   | { kind: 'cached' }
   | { kind: 'failed' }
 
-function EpisodePlayer({ episode }: { episode: Episode }) {
+function EpisodePlayer({ episode }: { episode: EpisodeDetail }) {
   const audioRef = useRef<HTMLAudioElement>(null)
   const [isPlaying, setIsPlaying] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
@@ -332,41 +333,27 @@ function EpisodePlayer({ episode }: { episode: Episode }) {
     audio.play().catch(() => {})
   }
 
-  // Media Session: lock screen, AirPods, CarPlay map to ±15/30s.
-  useEffect(() => {
-    if (!('mediaSession' in navigator)) return
-    const s = navigator.mediaSession
-    s.setActionHandler('play', () => {
-      if (isBlocked) return
+  useMediaSession({
+    audioRef,
+    enabled: !isBlocked,
+    title: `${episode.show.name} — ${episode.aired_on}`,
+    artist: episode.show.station,
+    album: episode.show.name,
+    isPlaying,
+    duration,
+    getPosition: currentPosition,
+    onPlay: () => {
       audioRef.current?.play().catch(() => {})
-    })
-    s.setActionHandler('pause', () => {
+    },
+    onPause: () => {
       // While a fallback stream loads the element is already paused, so
       // pause() fires no pause event to cancel the pending resume.
       resumeAfterLoadRef.current = false
       audioRef.current?.pause()
-    })
-    s.setActionHandler('seekbackward', () => seekRelative(-15))
-    s.setActionHandler('seekforward', () => seekRelative(30))
-    s.setActionHandler('previoustrack', () => seekRelative(-15))
-    s.setActionHandler('nexttrack', () => seekRelative(30))
-    return () => {
-      s.setActionHandler('play', null)
-      s.setActionHandler('pause', null)
-      s.setActionHandler('seekbackward', null)
-      s.setActionHandler('seekforward', null)
-      s.setActionHandler('previoustrack', null)
-      s.setActionHandler('nexttrack', null)
-    }
-  }, [seekRelative, isBlocked])
-
-  useEffect(() => {
-    if (!('mediaSession' in navigator)) return
-    navigator.mediaSession.metadata = new MediaMetadata({
-      title: getEpisodeFileName(episode),
-      artist: episode.aired_on,
-    })
-  }, [episode])
+    },
+    onSeekBy: seekRelative,
+    onSeekTo: (seconds) => handleSeek([seconds]),
+  })
 
   const currentTimeMs = currentTime * 1000
 
@@ -386,13 +373,9 @@ function EpisodePlayer({ episode }: { episode: Episode }) {
     prevChapterIndexRef.current = playingIdx
   }, [currentTimeMs, hasChapters, seekMode, selectedChapterIndex, chapters])
 
-  // Pause and silence MediaSession whenever this page is not the active player.
+  // Pause whenever this page is not the active player.
   useEffect(() => {
-    if (!isBlocked) return
-    audioRef.current?.pause()
-    if ('mediaSession' in navigator) {
-      navigator.mediaSession.playbackState = 'paused'
-    }
+    if (isBlocked) audioRef.current?.pause()
   }, [isBlocked])
 
   // Periodic progress save while playing.

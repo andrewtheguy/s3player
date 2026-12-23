@@ -133,6 +133,9 @@ and the SPA redirects there automatically on a 401.
   sent as `X-Player-Session` on every write. A new claim displaces the
   previous one; the displaced tab pauses on its next write or validate-ping
   and disables playback controls until the user explicitly takes over again.
+- **Lock screen and headset controls**: while the tab is the active player,
+  the OS media controls show the show, date and artwork, and support
+  play/pause, scrubbing, and skipping 15s back or 30s forward.
 - **Home page** (`/stations`) shows two rows above the stations grid:
   *Continue listening* (in-progress, not completed, position more than 30s
   before the end) and *Recently Completed* (history). Both are hidden when
