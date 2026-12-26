@@ -26,7 +26,7 @@ export function MonthsPage() {
     year: string
   }>()
   const { data, error, loading } = useFetch<MonthsResponse>(
-    `/api/shows/${show_id}/months`,
+    `/shows/${show_id}/months`,
   )
 
   useDocumentTitle(

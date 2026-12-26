@@ -56,19 +56,19 @@ const refreshOptions = { refreshInterval: 15000 }
 
 export function StationsPage() {
   const { data, error, loading } = useFetch<StationsResponse>(
-    '/api/shows/stations',
+    '/shows/stations',
     refreshOptions,
   )
   const { data: favorites } = useFetch<FavoritesResponse>(
-    '/api/shows/favorites',
+    '/shows/favorites',
     refreshOptions,
   )
   const { data: inProgress } = useFetch<RecentResponse>(
-    '/api/player/in-progress',
+    '/player/in-progress',
     refreshOptions,
   )
   const { data: recent } = useFetch<RecentResponse>(
-    '/api/player/recent-completed',
+    '/player/recent-completed',
     refreshOptions,
   )
 

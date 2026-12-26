@@ -54,7 +54,7 @@ export function FavoritesPage() {
   const navigate = useNavigate()
   const { show_id } = useParams<{ show_id: string }>()
   const { data, error, loading } = useFetch<RecentShowEpisodesResponse>(
-    `/api/shows/${show_id}/recent-episodes?limit=20`,
+    `/shows/${show_id}/recent-episodes?limit=20`,
   )
 
   useDocumentTitle(data?.show ? `${data.show.name} — Recent` : 'Favorite show')

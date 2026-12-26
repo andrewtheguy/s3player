@@ -1,8 +1,11 @@
 use std::sync::Arc;
 
 use anyhow::Context;
-use axum::extract::{FromRequest, FromRequestParts};
-use axum::routing::{any, get, post};
+use axum::extract::{FromRequest, FromRequestParts, Request};
+use axum::http::Uri;
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
 use axum::{Router, middleware};
 use log::info;
 use sqlx::PgPool;
@@ -68,72 +71,101 @@ pub fn limit_param(limit: Option<i64>, default: i64) -> Result<i64, AppError> {
     Ok(limit)
 }
 
-async fn api_not_found() -> AppError {
-    AppError::NotFound("not found")
+/// The one API version this server serves; every API route lives under it.
+/// Only one version is ever active: bumping this retires the previous one, and
+/// every other `/api/*` path answers 410. Bump it only for a change that breaks
+/// existing clients; an addition they can ignore, such as a new endpoint,
+/// stays on the current version.
+pub const API_PREFIX: &str = "/api/v1";
+
+/// The rest of `path` after [`API_PREFIX`], or `None` for a path outside the
+/// served API version.
+pub fn api_path(path: &str) -> Option<&str> {
+    path.strip_prefix(API_PREFIX)
+        .filter(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+/// Unknown paths of the served API version are JSON 404s; everything else is
+/// the SPA.
+async fn fallback(uri: Uri) -> Response {
+    if api_path(uri.path()).is_some() {
+        return AppError::NotFound("not found").into_response();
+    }
+    assets::static_handler(uri).await
+}
+
+/// Answer 410 for an `/api/*` path outside the served version.
+async fn api_version_gate(req: Request, next: Next) -> Response {
+    let path = req.uri().path();
+    if path.starts_with("/api/") && api_path(path).is_none() {
+        return AppError::UnsupportedApiVersion.into_response();
+    }
+    next.run(req).await
+}
+
+/// The public JSON API, mounted at [`API_PREFIX`].
+fn api_router() -> Router<AppState> {
+    Router::new()
+        .route("/auth/login", post(auth::api_login))
+        .route("/shows/stations", get(shows::list_stations))
+        .route("/shows/stations/{station}/shows", get(shows::list_shows))
+        .route("/shows/favorites", get(shows::list_favorites))
+        .route("/shows/{show_id}", get(shows::get_show))
+        .route(
+            "/shows/{show_id}/favorite",
+            post(shows::add_favorite).delete(shows::remove_favorite),
+        )
+        .route(
+            "/shows/{show_id}/recent-episodes",
+            get(shows::list_recent_episodes),
+        )
+        .route("/shows/{show_id}/months", get(shows::list_months))
+        .route(
+            "/shows/{show_id}/months/{year}/{month}/episodes",
+            get(shows::list_episodes),
+        )
+        .route("/shows/episodes/{episode_id}", get(shows::get_episode))
+        .route(
+            "/shows/episodes/{episode_id}/audio_url",
+            get(audio::audio_url),
+        )
+        .route(
+            "/shows/episodes/{episode_id}/audio",
+            get(audio::stream_audio),
+        )
+        .route(
+            "/shows/episodes/{episode_id}/chapter_summaries",
+            get(summaries::list_chapter_summaries),
+        )
+        .route("/player/session/claim", post(player::claim_session))
+        .route("/player/session/validate", post(player::validate_session))
+        .route(
+            "/player/episodes/{episode_id}/progress",
+            get(player::get_progress)
+                .post(player::save_progress)
+                .delete(player::delete_progress),
+        )
+        .route(
+            "/player/recent-completed",
+            get(player::list_recent_completed),
+        )
+        .route("/player/in-progress", get(player::list_in_progress))
 }
 
 pub fn router(state: AppState) -> Router {
     Router::new()
         // Internal: HTML login form and browser auth cookie.
         .route("/login", get(auth::login_page).post(auth::login_submit))
-        // Public JSON API.
-        .route("/api/auth/login", post(auth::api_login))
-        .route("/api/shows/stations", get(shows::list_stations))
-        .route(
-            "/api/shows/stations/{station}/shows",
-            get(shows::list_shows),
-        )
-        .route("/api/shows/favorites", get(shows::list_favorites))
-        .route("/api/shows/{show_id}", get(shows::get_show))
-        .route(
-            "/api/shows/{show_id}/favorite",
-            post(shows::add_favorite).delete(shows::remove_favorite),
-        )
-        .route(
-            "/api/shows/{show_id}/recent-episodes",
-            get(shows::list_recent_episodes),
-        )
-        .route("/api/shows/{show_id}/months", get(shows::list_months))
-        .route(
-            "/api/shows/{show_id}/months/{year}/{month}/episodes",
-            get(shows::list_episodes),
-        )
-        .route("/api/shows/episodes/{episode_id}", get(shows::get_episode))
-        .route(
-            "/api/shows/episodes/{episode_id}/audio_url",
-            get(audio::audio_url),
-        )
-        .route(
-            "/api/shows/episodes/{episode_id}/audio",
-            get(audio::stream_audio),
-        )
-        .route(
-            "/api/shows/episodes/{episode_id}/chapter_summaries",
-            get(summaries::list_chapter_summaries),
-        )
-        .route("/api/player/session/claim", post(player::claim_session))
-        .route(
-            "/api/player/session/validate",
-            post(player::validate_session),
-        )
-        .route(
-            "/api/player/episodes/{episode_id}/progress",
-            get(player::get_progress)
-                .post(player::save_progress)
-                .delete(player::delete_progress),
-        )
-        .route(
-            "/api/player/recent-completed",
-            get(player::list_recent_completed),
-        )
-        .route("/api/player/in-progress", get(player::list_in_progress))
-        // Unknown API paths are JSON 404s, not the SPA.
-        .route("/api/{*rest}", any(api_not_found))
-        .fallback(assets::static_handler)
+        .nest(API_PREFIX, api_router())
+        .fallback(fallback)
         .layer(middleware::from_fn_with_state(
             state.clone(),
             auth::site_password_gate,
         ))
+        // Outermost, so it answers with or without credentials: a client
+        // built for another API version, or for none, learns it is
+        // incompatible instead of being asked to sign in.
+        .layer(middleware::from_fn(api_version_gate))
         .with_state(state)
 }
 
@@ -184,6 +216,43 @@ mod tests {
         assert_eq!(positive_id(1).unwrap(), 1);
         assert!(matches!(positive_id(0), Err(AppError::Unprocessable(_))));
         assert!(matches!(positive_id(-5), Err(AppError::Unprocessable(_))));
+    }
+
+    #[test]
+    fn api_path_is_relative_to_the_served_version() {
+        assert_eq!(api_path("/api/v1/shows/stations"), Some("/shows/stations"));
+        assert_eq!(api_path("/api/v1"), Some(""));
+        for outside in ["/api/v10/shows", "/api/v2/shows", "/api/shows", "/stations"] {
+            assert_eq!(api_path(outside), None, "{outside}");
+        }
+    }
+
+    #[tokio::test]
+    async fn other_api_versions_are_410_with_or_without_auth() {
+        use crate::test_support::{authed_request, body_json, test_state};
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use tower::ServiceExt;
+
+        let expected = serde_json::json!({
+            "detail": "unsupported api version, this server serves /api/v1"
+        });
+        for path in [
+            "/api/shows/stations",
+            "/api/auth/login",
+            "/api/v0/shows/stations",
+            "/api/v2/shows/stations",
+            "/api/v10/shows/stations",
+            "/api/v1x/shows/stations",
+            "/api/",
+        ] {
+            let request = || Request::get(path).body(Body::empty()).unwrap();
+            let unauthenticated = router(test_state()).oneshot(request()).await.unwrap();
+            for response in [unauthenticated, authed_request(request()).await] {
+                assert_eq!(response.status(), StatusCode::GONE, "{path}");
+                assert_eq!(body_json(response).await, expected, "{path}");
+            }
+        }
     }
 
     #[test]

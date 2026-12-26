@@ -1,4 +1,4 @@
-//! Playback state and the single global player session. `/api/player/*`.
+//! Playback state and the single global player session. `/api/v1/player/*`.
 //!
 //! `player_session` has exactly one row: claiming issues a new token and
 //! displaces the previous one. Every player write presents its token in
@@ -128,7 +128,7 @@ async fn guard_session(conn: &mut PgConnection, token: &str) -> Result<(), AppEr
     ok.map(|_| ()).ok_or(DISPLACED)
 }
 
-/// `POST /api/player/session/claim` — issue a new token, displacing the
+/// `POST /api/v1/player/session/claim` — issue a new token, displacing the
 /// previous one. Needs no token itself.
 pub async fn claim_session(State(state): State<AppState>) -> Result<Json<ClaimResponse>, AppError> {
     let token = hex::encode(rand::rng().random::<[u8; 24]>());
@@ -141,7 +141,7 @@ pub async fn claim_session(State(state): State<AppState>) -> Result<Json<ClaimRe
     }))
 }
 
-/// `POST /api/player/session/validate` — confirm the token still owns the session.
+/// `POST /api/v1/player/session/validate` — confirm the token still owns the session.
 pub async fn validate_session(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -152,7 +152,7 @@ pub async fn validate_session(
     Ok(OK)
 }
 
-/// `POST /api/player/episodes/{episode_id}/progress` — save the position;
+/// `POST /api/v1/player/episodes/{episode_id}/progress` — save the position;
 /// `completed: true` marks the episode fully played. 404 if the episode is missing.
 pub async fn save_progress(
     State(state): State<AppState>,
@@ -189,7 +189,7 @@ pub async fn save_progress(
     Ok(OK)
 }
 
-/// `DELETE /api/player/episodes/{episode_id}/progress` — drop the play state
+/// `DELETE /api/v1/player/episodes/{episode_id}/progress` — drop the play state
 /// so the episode leaves the home rows. Idempotent.
 pub async fn delete_progress(
     State(state): State<AppState>,
@@ -209,7 +209,7 @@ pub async fn delete_progress(
     Ok(OK)
 }
 
-/// `GET /api/player/episodes/{episode_id}/progress` — saved position,
+/// `GET /api/v1/player/episodes/{episode_id}/progress` — saved position,
 /// defaulting to zero/incomplete when nothing is recorded.
 pub async fn get_progress(
     State(state): State<AppState>,
@@ -231,7 +231,7 @@ pub async fn get_progress(
     Ok(Json(progress))
 }
 
-/// `GET /api/player/recent-completed?limit=` — completed episodes, most
+/// `GET /api/v1/player/recent-completed?limit=` — completed episodes, most
 /// recently played first. Mutually exclusive with `/in-progress`.
 pub async fn list_recent_completed(
     State(state): State<AppState>,
@@ -247,7 +247,7 @@ pub async fn list_recent_completed(
     Ok(Json(RecentResponse { episodes }))
 }
 
-/// `GET /api/player/in-progress?limit=` — incomplete episodes with a known
+/// `GET /api/v1/player/in-progress?limit=` — incomplete episodes with a known
 /// duration and more than 30s left.
 pub async fn list_in_progress(
     State(state): State<AppState>,
@@ -275,13 +275,13 @@ mod tests {
     #[tokio::test]
     async fn writes_without_session_token_are_401() {
         for (method, path, body) in [
-            (Method::POST, "/api/player/session/validate", "{}"),
+            (Method::POST, "/api/v1/player/session/validate", "{}"),
             (
                 Method::POST,
-                "/api/player/episodes/1/progress",
+                "/api/v1/player/episodes/1/progress",
                 r#"{"position_ms": 5}"#,
             ),
-            (Method::DELETE, "/api/player/episodes/1/progress", ""),
+            (Method::DELETE, "/api/v1/player/episodes/1/progress", ""),
         ] {
             let response = authed_request(
                 axum::http::Request::builder()
@@ -303,7 +303,7 @@ mod tests {
     #[tokio::test]
     async fn negative_position_is_422() {
         let response = authed_request(
-            axum::http::Request::post("/api/player/episodes/1/progress")
+            axum::http::Request::post("/api/v1/player/episodes/1/progress")
                 .header(header::CONTENT_TYPE, "application/json")
                 .header("X-Player-Session", "t")
                 .body(Body::from(r#"{"position_ms": -1}"#))

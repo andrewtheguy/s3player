@@ -12,7 +12,7 @@ function formatChapterLabel(index: number): string {
 
 export function ChapterSummaries({ episodeId }: Props) {
   const { data } = useFetch<ChapterSummariesResponse>(
-    `/api/shows/episodes/${episodeId}/chapter_summaries`,
+    `/shows/episodes/${episodeId}/chapter_summaries`,
   )
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(new Set())
 

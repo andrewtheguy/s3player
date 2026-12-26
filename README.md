@@ -115,21 +115,26 @@ from a branch other than `main`, which the `macvm` runner group does not serve.
 ## Auth
 
 Visit `/login` and enter `SITE_PASSWORD`. An HMAC token is set as the
-`s3player_auth` httponly browser-session cookie. All `/api/*` endpoints except
-`/api/auth/login` require the cookie (or `Authorization: Bearer <token>`, with
-the token from `POST /api/auth/login`); UI routes redirect to `/login?next=…`
+`s3player_auth` httponly browser-session cookie. All `/api/v1/*` endpoints except
+`/api/v1/auth/login` require the cookie (or `Authorization: Bearer <token>`, with
+the token from `POST /api/v1/auth/login`); UI routes redirect to `/login?next=…`
 and the SPA redirects there automatically on a 401.
+
+The server serves one API version at a time, currently `/api/v1`. Any other
+`/api/*` path answers 410, so a client built for another version stops working
+until it is updated. The version only moves for a change that breaks existing
+clients; see `docs/architecture.md`.
 
 ## Player behaviour
 
 - **Resume**: every ~10s while playing (and on pause / ended) the player
-  POSTs the current position to `/api/player/episodes/{id}/progress`. On
+  POSTs the current position to `/api/v1/player/episodes/{id}/progress`. On
   reload, the saved position is fetched and applied once audio metadata is
   ready.
 - **Single session (global)**: opening a player page is read-only and does
   not claim the active player session. The user must explicitly choose
   *Take over playback*, which claims a session token via
-  `/api/player/session/claim`. The token is held in memory in the tab and
+  `/api/v1/player/session/claim`. The token is held in memory in the tab and
   sent as `X-Player-Session` on every write. A new claim displaces the
   previous one; the displaced tab pauses on its next write or validate-ping
   and disables playback controls until the user explicitly takes over again.

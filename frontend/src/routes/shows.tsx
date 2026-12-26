@@ -9,7 +9,7 @@ import { useFetch } from '@/lib/use-fetch'
 export function ShowsPage() {
   const { station } = useParams<{ station: string }>()
   const { data, error, loading } = useFetch<ShowsResponse>(
-    `/api/shows/stations/${encodeURIComponent(station ?? '')}/shows`,
+    `/shows/stations/${encodeURIComponent(station ?? '')}/shows`,
   )
 
   const [shows, setShows] = useState<Show[]>([])
