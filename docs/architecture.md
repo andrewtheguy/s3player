@@ -9,36 +9,24 @@ s3player is a single Rust binary: an axum server with a JSON API, the React SPA 
 - **Storage**: S3-compatible object store for audio (path-style requests); Postgres for everything else.
 - **Tooling**: `cargo` (clippy with `-D warnings`), `bun` for JS, `biome` + `tsc -b` for frontend checks.
 
-## Repo Layout
-
-```
-src/                  Rust backend: CLI, server, handlers, indexer
-build.rs              builds and stages the frontend for release builds
-frontend/             Vite React app and frontend tooling
-Dockerfile            multi-stage build (binary + runtime images)
-.github/workflows/    CI and release workflows
-```
-
 ## Backend
 
-### Module layout
+### Structure
 
-| Module | Responsibility |
-| --- | --- |
-| `main.rs` | Loads `.env`, parses the CLI, connects Postgres/S3, dispatches to `server` or `index` |
-| `cli.rs` | clap definitions; every setting is a flag with an env-var fallback (`SERVER_HOST`, `S3_*`, `DATABASE_URL` / `POSTGRES_*`, `SITE_PASSWORD`) |
-| `db.rs` | Pool construction (`DATABASE_URL` or discrete `POSTGRES_*` pieces) and `IF NOT EXISTS` schema bootstrap |
-| `s3.rs` | S3 client construction (timeouts, retries, checksums only when required, path-style), paginated listing, whole-object fetch, error-code helper |
-| `server.rs` | `AppState`, the route table, extractors with JSON 422 rejections, bind + graceful shutdown |
-| `error.rs` | `AppError` → status + `{"detail": "..."}`; 500/502 hide the error chain from clients and log it |
-| `auth.rs` | Token derivation, the site-password gate middleware, `/login` HTML form, `POST /api/v1/auth/login` |
-| `shows.rs` | Browse hierarchy, episode detail, favorites (queries and handlers) |
-| `audio.rs` | Audio stream proxy with `Range` forwarding; presigned URL |
-| `summaries.rs` | Per-chapter summary prefix derivation, listing, concurrent fetch |
-| `player.rs` | Single-session claim/validate, progress writes, recent/in-progress rows |
-| `indexer.rs` | The S3 → Postgres indexer |
-| `show_metadata.rs` | Sidecar parsing: `show.{name,date,start,end}` and chapter normalization |
-| `assets.rs` | Embedded SPA (release) or a pointer to the Vite dev server (dev) |
+The backend is one crate at the repo root with one module per concern; the frontend is a separate Vite app that release builds embed into the binary.
+
+- **Startup and configuration** — loads `.env`, parses the CLI, connects Postgres and S3, and dispatches to `server` or `index`. Every setting is a flag with an env-var fallback (`SERVER_HOST`, `S3_*`, `DATABASE_URL` / `POSTGRES_*`, `SITE_PASSWORD`).
+- **Database** — pool construction (`DATABASE_URL` or discrete `POSTGRES_*` pieces) and `IF NOT EXISTS` schema bootstrap.
+- **S3 access** — client construction (timeouts, retries, checksums only when required, path-style), paginated listing, whole-object fetch, error-code helper.
+- **HTTP server** — shared state, the route table nested under the API version prefix, extractors with JSON 422 rejections, bind and graceful shutdown.
+- **Errors** — one typed API error rendered as a status and `{"detail": "..."}`; 500/502 hide the error chain from clients and log it.
+- **Auth** — token derivation, the site-password gate middleware, the `/login` HTML form, and the JSON login endpoint.
+- **Catalog** — the browse hierarchy, episode detail, and favorites (queries and handlers).
+- **Audio** — the stream proxy with `Range` forwarding, and the presigned URL.
+- **Chapter summaries** — summary prefix derivation, listing, and concurrent fetch.
+- **Player** — single-session claim/validate, progress writes, and the recent / in-progress rows.
+- **Indexer** — the S3 → Postgres walk, and sidecar parsing: `show.{name,date,start,end}` and chapter normalization.
+- **Static assets** — the embedded SPA (release) or a pointer to the Vite dev server (dev).
 
 ### Entry
 
