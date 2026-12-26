@@ -916,7 +916,7 @@ function Skip30ForwardIcon({ className }: { className?: string }) {
 export function PlayerPage() {
   const { episode_id } = useParams<{ episode_id: string }>()
   const { data, error, loading } = useFetch<EpisodeDetail>(
-    `/api/shows/episodes/${episode_id}`,
+    `/shows/episodes/${episode_id}`,
   )
 
   useDocumentTitle(data ? getEpisodeFileName(data) : 'Player')

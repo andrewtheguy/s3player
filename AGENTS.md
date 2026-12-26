@@ -53,4 +53,5 @@ cd frontend && bun run dev            # frontend on :5173 (proxies /api and /log
 
 - Error handling: `anyhow` for application errors (main, indexer, S3 helpers), `thiserror` for the typed API error (`AppError` in `src/error.rs`), which always renders `{"detail": "..."}`; internal/upstream errors return a generic detail to clients and log the chain.
 - Use the async Rust APIs by default.
+- API versioning: the server serves one API version, `API_PREFIX` in `src/server.rs` (`/api/v1`); every other `/api/*` path answers 400. Bump it only for a change that breaks existing clients (the old version stops working at once, so update `API_BASE` in `frontend/src/lib/api.ts` and the app in `../s3player-app` with it). A change clients can ignore, such as a new endpoint or response field, stays on the current version. See `docs/architecture.md`.
 - Use `tmp/` for temporary files (gitignored).

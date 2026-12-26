@@ -42,7 +42,7 @@ pub struct AudioUrlResponse {
     expires_in: u64,
 }
 
-/// `GET /api/shows/episodes/{episode_id}/audio_url` — a presigned S3 URL for
+/// `GET /api/v1/shows/episodes/{episode_id}/audio_url` — a presigned S3 URL for
 /// clients that fetch media directly. 404 if the episode is missing, 502 if
 /// presigning fails.
 pub async fn audio_url(
@@ -83,7 +83,7 @@ fn classify_get_error(key: &str, e: SdkError<GetObjectError, HttpResponse>) -> A
     }
 }
 
-/// `GET /api/shows/episodes/{episode_id}/audio` — proxy the audio bytes from
+/// `GET /api/v1/shows/episodes/{episode_id}/audio` — proxy the audio bytes from
 /// S3. Forwards `Range`; answers 206 with `Content-Range` when S3 does,
 /// otherwise 200. 404 if the episode or object is missing, 416 for an
 /// unsatisfiable range, 502 for other upstream failures.

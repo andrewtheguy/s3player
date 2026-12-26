@@ -31,7 +31,7 @@ function aggregateYears(months: MonthsResponse['months']): YearBucket[] {
 export function YearsPage() {
   const { show_id } = useParams<{ show_id: string }>()
   const { data, error, loading } = useFetch<MonthsResponse>(
-    `/api/shows/${show_id}/months`,
+    `/shows/${show_id}/months`,
   )
 
   useDocumentTitle(data?.show?.name ?? 'Show')

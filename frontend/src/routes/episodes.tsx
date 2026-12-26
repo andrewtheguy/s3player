@@ -27,7 +27,7 @@ export function EpisodesPage() {
   const url =
     monthStr === null
       ? null
-      : `/api/shows/${show_id}/months/${year}/${monthStr}/episodes`
+      : `/shows/${show_id}/months/${year}/${monthStr}/episodes`
   const { data, error, loading } = useFetch<EpisodesResponse>(url)
 
   useDocumentTitle(

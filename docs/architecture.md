@@ -9,36 +9,24 @@ s3player is a single Rust binary: an axum server with a JSON API, the React SPA 
 - **Storage**: S3-compatible object store for audio (path-style requests); Postgres for everything else.
 - **Tooling**: `cargo` (clippy with `-D warnings`), `bun` for JS, `biome` + `tsc -b` for frontend checks.
 
-## Repo Layout
-
-```
-src/                  Rust backend: CLI, server, handlers, indexer
-build.rs              builds and stages the frontend for release builds
-frontend/             Vite React app and frontend tooling
-Dockerfile            multi-stage build (binary + runtime images)
-.github/workflows/    CI and release workflows
-```
-
 ## Backend
 
-### Module layout
+### Structure
 
-| Module | Responsibility |
-| --- | --- |
-| `main.rs` | Loads `.env`, parses the CLI, connects Postgres/S3, dispatches to `server` or `index` |
-| `cli.rs` | clap definitions; every setting is a flag with an env-var fallback (`SERVER_HOST`, `S3_*`, `DATABASE_URL` / `POSTGRES_*`, `SITE_PASSWORD`) |
-| `db.rs` | Pool construction (`DATABASE_URL` or discrete `POSTGRES_*` pieces) and `IF NOT EXISTS` schema bootstrap |
-| `s3.rs` | S3 client construction (timeouts, retries, checksums only when required, path-style), paginated listing, whole-object fetch, error-code helper |
-| `server.rs` | `AppState`, the route table, extractors with JSON 422 rejections, bind + graceful shutdown |
-| `error.rs` | `AppError` → status + `{"detail": "..."}`; 500/502 hide the error chain from clients and log it |
-| `auth.rs` | Token derivation, the site-password gate middleware, `/login` HTML form, `POST /api/auth/login` |
-| `shows.rs` | Browse hierarchy, episode detail, favorites (queries and handlers) |
-| `audio.rs` | Audio stream proxy with `Range` forwarding; presigned URL |
-| `summaries.rs` | Per-chapter summary prefix derivation, listing, concurrent fetch |
-| `player.rs` | Single-session claim/validate, progress writes, recent/in-progress rows |
-| `indexer.rs` | The S3 → Postgres indexer |
-| `show_metadata.rs` | Sidecar parsing: `show.{name,date,start,end}` and chapter normalization |
-| `assets.rs` | Embedded SPA (release) or a pointer to the Vite dev server (dev) |
+The backend is one crate at the repo root with one module per concern; the frontend is a separate Vite app that release builds embed into the binary.
+
+- **Startup and configuration** — loads `.env`, parses the CLI, connects Postgres and S3, and dispatches to `server` or `index`. Every setting is a flag with an env-var fallback (`SERVER_HOST`, `S3_*`, `DATABASE_URL` / `POSTGRES_*`, `SITE_PASSWORD`).
+- **Database** — pool construction (`DATABASE_URL` or discrete `POSTGRES_*` pieces) and `IF NOT EXISTS` schema bootstrap.
+- **S3 access** — client construction (timeouts, retries, checksums only when required, path-style), paginated listing, whole-object fetch, error-code helper.
+- **HTTP server** — shared state, the route table nested under the API version prefix, extractors with JSON 422 rejections, bind and graceful shutdown.
+- **Errors** — one typed API error rendered as a status and `{"detail": "..."}`; 500/502 hide the error chain from clients and log it.
+- **Auth** — token derivation, the site-password gate middleware, the `/login` HTML form, and the JSON login endpoint.
+- **Catalog** — the browse hierarchy, episode detail, and favorites (queries and handlers).
+- **Audio** — the stream proxy with `Range` forwarding, and the presigned URL.
+- **Chapter summaries** — summary prefix derivation, listing, and concurrent fetch.
+- **Player** — single-session claim/validate, progress writes, and the recent / in-progress rows.
+- **Indexer** — the S3 → Postgres walk, and sidecar parsing: `show.{name,date,start,end}` and chapter normalization.
+- **Static assets** — the embedded SPA (release) or a pointer to the Vite dev server (dev).
 
 ### Entry
 
@@ -49,45 +37,54 @@ Dockerfile            multi-stage build (binary + runtime images)
 `auth::site_password_gate` is middleware over every route, including the SPA fallback:
 
 - `/login` — always allowed (the internal HTML form).
-- `/api/*` — require either the `s3player_auth` HMAC cookie or an `Authorization: Bearer <token>` header; unauthenticated → 401 `{"detail": "unauthenticated"}`. Exempt: `/api/auth/login`.
+- `/api/v1/*` — require either the `s3player_auth` HMAC cookie or an `Authorization: Bearer <token>` header; unauthenticated → 401 `{"detail": "unauthenticated"}`. Exempt: `/api/v1/auth/login`.
 - Everything else (SPA routes and assets) — unauthenticated → 303 redirect to `/login?next=…`.
 
-The auth token is a deterministic HMAC-SHA256 value keyed by the shared site password over a fixed message. Browsers receive it as a browser-session cookie from the HTML form at `/login`; non-browser clients (mobile apps, CLIs, scripts) obtain the same token by `POST /api/auth/login` with `{"password": "..."}` and present it as a bearer token. There is no per-user identity, and the token does not expire unless `SITE_PASSWORD` rotates. Comparisons are constant-time.
+The auth token is a deterministic HMAC-SHA256 value keyed by the shared site password over a fixed message. Browsers receive it as a browser-session cookie from the HTML form at `/login`; non-browser clients (mobile apps, CLIs, scripts) obtain the same token by `POST /api/v1/auth/login` with `{"password": "..."}` and present it as a bearer token. There is no per-user identity, and the token does not expire unless `SITE_PASSWORD` rotates. Comparisons are constant-time.
 
-For standalone native, mobile, desktop, or CLI clients the JSON API is sufficient without CORS: authenticate with `/api/auth/login`, send the bearer token, use the browse/detail/player endpoints for metadata and playback state, and either the proxied audio stream or the presigned audio URL for media.
+For standalone native, mobile, desktop, or CLI clients the JSON API is sufficient without CORS: authenticate with `/api/v1/auth/login`, send the bearer token, use the browse/detail/player endpoints for metadata and playback state, and either the proxied audio stream or the presigned audio URL for media.
 
 ### Public API
 
-`/api/*` is the public API; everything else (`GET`/`POST /login`) is internal. Errors are always `{"detail": "..."}`. Malformed path/query/body values are 422; unknown `/api/*` paths are a JSON 404.
+`/api/v1/*` is the public API; everything else (`GET`/`POST /login`) is internal. Errors are always `{"detail": "..."}`. Malformed path/query/body values are 422; unknown `/api/v1/*` paths are a JSON 404.
+
+#### Versioning
+
+The API is versioned by path, and the server serves exactly one version: `API_PREFIX` in `src/server.rs`. Every route is nested under it, and `server::api_version_gate`, the outermost middleware, answers any other `/api/*` path — an older version, a newer one, or no version at all — with 400 `{"detail": "unsupported api version, this server serves /api/v1"}`, before the auth gate, so an incompatible client is told so whether or not it is signed in. Nothing else in the API answers 400 (malformed input is 422), so clients recognise a version mismatch by the status alone. There is no negotiation and no overlap: once the server moves to `/api/v2`, `/api/v1` stops working.
+
+- **Bump the version** only for a change that breaks existing clients: removing or renaming an endpoint or field, changing a field's type or meaning, a new required input, or changed status codes or auth.
+- **Keep the version** for a change existing clients can ignore: a new endpoint, a new optional parameter, or a new response field.
+
+Clients hold the version in one place and move with the server: `API_BASE` in `frontend/src/lib/api.ts` (the web UI ships inside the binary, so it always matches) and `APIClient.apiBase` in the Apple app, which reports a 400 as a version mismatch.
 
 | Method & path | Auth | Purpose |
 | --- | --- | --- |
-| `POST /api/auth/login` | none | `{"password"}` → `{"token"}`; 401 `wrong_password` |
-| `GET /api/shows/stations` | site | Stations with show counts |
-| `GET /api/shows/stations/{station}/shows` | site | Shows of a station with episode counts and favorite flag |
-| `GET /api/shows/favorites` | site | Favorite shows, latest-aired first |
-| `GET /api/shows/{show_id}` | site | Show detail; 404 if missing |
-| `POST`/`DELETE /api/shows/{show_id}/favorite` | site | Idempotent favorite toggle; POST 404s for a missing show |
-| `GET /api/shows/{show_id}/recent-episodes?limit=` | site | Latest episodes (default 20, 1–50) with play state |
-| `GET /api/shows/{show_id}/months` | site | (year, month) buckets with counts |
-| `GET /api/shows/{show_id}/months/{year}/{month}/episodes` | site | Episodes of a month, with chapters |
-| `GET /api/shows/episodes/{episode_id}` | site | Episode detail with chapters and parent show |
-| `GET /api/shows/episodes/{episode_id}/audio` | site | Audio stream proxy (see below) |
-| `GET /api/shows/episodes/{episode_id}/audio_url` | site | Presigned S3 URL (1h) for direct fetch; 502 if presigning fails |
-| `GET /api/shows/episodes/{episode_id}/chapter_summaries` | site | Per-chapter markdown summaries, 1-based `index`; 502 if listing fails |
-| `POST /api/player/session/claim` | site | Issue a new session token, displacing the previous one |
-| `POST /api/player/session/validate` | site + session | 200 while the token owns the session |
-| `GET /api/player/episodes/{episode_id}/progress` | site | Saved position (zeros/false when none) |
-| `POST /api/player/episodes/{episode_id}/progress` | site + session | `{position_ms, duration_ms?, completed?}`; 404 for a missing episode |
-| `DELETE /api/player/episodes/{episode_id}/progress` | site + session | Drop play state (idempotent) |
-| `GET /api/player/recent-completed?limit=` | site | Completed episodes (default 10, 1–50) |
-| `GET /api/player/in-progress?limit=` | site | Resumable episodes (default 10, 1–50) |
+| `POST /api/v1/auth/login` | none | `{"password"}` → `{"token"}`; 401 `wrong_password` |
+| `GET /api/v1/shows/stations` | site | Stations with show counts |
+| `GET /api/v1/shows/stations/{station}/shows` | site | Shows of a station with episode counts and favorite flag |
+| `GET /api/v1/shows/favorites` | site | Favorite shows, latest-aired first |
+| `GET /api/v1/shows/{show_id}` | site | Show detail; 404 if missing |
+| `POST`/`DELETE /api/v1/shows/{show_id}/favorite` | site | Idempotent favorite toggle; POST 404s for a missing show |
+| `GET /api/v1/shows/{show_id}/recent-episodes?limit=` | site | Latest episodes (default 20, 1–50) with play state |
+| `GET /api/v1/shows/{show_id}/months` | site | (year, month) buckets with counts |
+| `GET /api/v1/shows/{show_id}/months/{year}/{month}/episodes` | site | Episodes of a month, with chapters |
+| `GET /api/v1/shows/episodes/{episode_id}` | site | Episode detail with chapters and parent show |
+| `GET /api/v1/shows/episodes/{episode_id}/audio` | site | Audio stream proxy (see below) |
+| `GET /api/v1/shows/episodes/{episode_id}/audio_url` | site | Presigned S3 URL (1h) for direct fetch; 502 if presigning fails |
+| `GET /api/v1/shows/episodes/{episode_id}/chapter_summaries` | site | Per-chapter markdown summaries, 1-based `index`; 502 if listing fails |
+| `POST /api/v1/player/session/claim` | site | Issue a new session token, displacing the previous one |
+| `POST /api/v1/player/session/validate` | site + session | 200 while the token owns the session |
+| `GET /api/v1/player/episodes/{episode_id}/progress` | site | Saved position (zeros/false when none) |
+| `POST /api/v1/player/episodes/{episode_id}/progress` | site + session | `{position_ms, duration_ms?, completed?}`; 404 for a missing episode |
+| `DELETE /api/v1/player/episodes/{episode_id}/progress` | site + session | Drop play state (idempotent) |
+| `GET /api/v1/player/recent-completed?limit=` | site | Completed episodes (default 10, 1–50) |
+| `GET /api/v1/player/in-progress?limit=` | site | Resumable episodes (default 10, 1–50) |
 
 "Session" routes require `X-Player-Session`: missing → 401 `{"detail": "missing session token"}`, displaced → 409 `{"detail": "session displaced"}`.
 
 ### Audio stream proxy
 
-`GET /api/shows/episodes/{episode_id}/audio` resolves the episode id to an S3 key, forwards the client's `Range` header to S3 when present, and streams the S3 body back in 64 KiB chunks. `Content-Type` comes from the key extension (`.m4a` → `audio/mp4`, `.ogg` → `audio/ogg`); `Accept-Ranges`, `Content-Length`, and `Content-Range` are passed through. It returns `206` only when S3 returns `Content-Range`, otherwise `200`; 404 for a missing episode or object, 416 for an unsatisfiable range, 502 for other upstream failures. If the upstream body breaks mid-stream the response is aborted and the failure logged.
+`GET /api/v1/shows/episodes/{episode_id}/audio` resolves the episode id to an S3 key, forwards the client's `Range` header to S3 when present, and streams the S3 body back in 64 KiB chunks. `Content-Type` comes from the key extension (`.m4a` → `audio/mp4`, `.ogg` → `audio/ogg`); `Accept-Ranges`, `Content-Length`, and `Content-Range` are passed through. It returns `206` only when S3 returns `Content-Range`, otherwise `200`; 404 for a missing episode or object, 416 for an unsatisfiable range, 502 for other upstream failures. If the upstream body breaks mid-stream the response is aborted and the failure logged.
 
 ### Database
 
@@ -178,13 +175,13 @@ s3player index
 
 ```
 PlayerPage mounts
-  → GET  /api/player/episodes/{id}/progress   (seeks audio to saved pos)
+  → GET  /api/v1/player/episodes/{id}/progress   (seeks audio to saved pos)
   → user clicks "Take over playback":
-       POST /api/player/session/claim    (gets session_token)
+       POST /api/v1/player/session/claim    (gets session_token)
   → audio plays, periodically and on pause:
-       POST /api/player/episodes/{id}/progress  with X-Player-Session
+       POST /api/v1/player/episodes/{id}/progress  with X-Player-Session
   → on `ended`:
-       POST /api/player/episodes/{id}/progress  with completed=true (sets completed=TRUE)
+       POST /api/v1/player/episodes/{id}/progress  with completed=true (sets completed=TRUE)
 ```
 
 ### Single active session (displacement)
@@ -195,8 +192,8 @@ PlayerPage mounts
 
 The stations page renders two horizontal rails above the stations grid:
 
-- **Continue listening** — `GET /api/player/in-progress` returns incomplete episodes with enough saved duration and remaining playback time to resume.
-- **Recently Completed** — `GET /api/player/recent-completed` returns completed episodes ordered by last playback.
+- **Continue listening** — `GET /api/v1/player/in-progress` returns incomplete episodes with enough saved duration and remaining playback time to resume.
+- **Recently Completed** — `GET /api/v1/player/recent-completed` returns completed episodes ordered by last playback.
 
 The two filters are mutually exclusive, so an episode should not appear in both.
 

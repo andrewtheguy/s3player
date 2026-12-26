@@ -90,7 +90,7 @@ pub async fn fetch_chapter_summaries(
     Ok(join_all(fetches).await.into_iter().flatten().collect())
 }
 
-/// `GET /api/shows/episodes/{episode_id}/chapter_summaries` — 404 if the
+/// `GET /api/v1/shows/episodes/{episode_id}/chapter_summaries` — 404 if the
 /// episode is missing, 502 if listing the summaries fails.
 pub async fn list_chapter_summaries(
     State(state): State<AppState>,

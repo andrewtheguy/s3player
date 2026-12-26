@@ -35,7 +35,7 @@ pub async fn static_handler(uri: axum::http::Uri) -> Response {
 }
 
 #[cfg(not(embed_frontend))]
-pub async fn static_handler() -> Response {
+pub async fn static_handler(_uri: axum::http::Uri) -> Response {
     use axum::{http::StatusCode, response::IntoResponse};
     (
         StatusCode::NOT_FOUND,

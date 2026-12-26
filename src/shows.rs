@@ -1,5 +1,5 @@
 //! Browse hierarchy (stations → shows → months → episodes), episode detail, and
-//! favorites. `/api/shows/*`.
+//! favorites. `/api/v1/shows/*`.
 
 use axum::Json;
 use axum::extract::State;
@@ -144,7 +144,7 @@ pub async fn episode_s3_key(pool: &PgPool, episode_id: i32) -> Result<String, Ap
         .ok_or(AppError::NotFound("episode not found"))
 }
 
-/// `GET /api/shows/stations` — every station and its show count.
+/// `GET /api/v1/shows/stations` — every station and its show count.
 pub async fn list_stations(
     State(state): State<AppState>,
 ) -> Result<Json<StationsResponse>, AppError> {
@@ -156,7 +156,7 @@ pub async fn list_stations(
     Ok(Json(StationsResponse { stations }))
 }
 
-/// `GET /api/shows/stations/{station}/shows` — shows of a station with episode counts.
+/// `GET /api/v1/shows/stations/{station}/shows` — shows of a station with episode counts.
 pub async fn list_shows(
     State(state): State<AppState>,
     ApiPath(station): ApiPath<String>,
@@ -176,7 +176,7 @@ pub async fn list_shows(
     Ok(Json(ShowsResponse { shows }))
 }
 
-/// `GET /api/shows/favorites` — favorite shows, latest-aired first.
+/// `GET /api/v1/shows/favorites` — favorite shows, latest-aired first.
 pub async fn list_favorites(
     State(state): State<AppState>,
 ) -> Result<Json<FavoritesResponse>, AppError> {
@@ -197,7 +197,7 @@ pub async fn list_favorites(
     Ok(Json(FavoritesResponse { favorites }))
 }
 
-/// `GET /api/shows/{show_id}` — station, name, and episode count. 404 if missing.
+/// `GET /api/v1/shows/{show_id}` — station, name, and episode count. 404 if missing.
 pub async fn get_show(
     State(state): State<AppState>,
     ApiPath(show_id): ApiPath<i32>,
@@ -205,7 +205,7 @@ pub async fn get_show(
     Ok(Json(show_detail(&state.pool, positive_id(show_id)?).await?))
 }
 
-/// `POST /api/shows/{show_id}/favorite` — idempotent. 404 if the show is missing.
+/// `POST /api/v1/shows/{show_id}/favorite` — idempotent. 404 if the show is missing.
 pub async fn add_favorite(
     State(state): State<AppState>,
     ApiPath(show_id): ApiPath<i32>,
@@ -229,7 +229,7 @@ pub async fn add_favorite(
     Ok(OK)
 }
 
-/// `DELETE /api/shows/{show_id}/favorite` — idempotent.
+/// `DELETE /api/v1/shows/{show_id}/favorite` — idempotent.
 pub async fn remove_favorite(
     State(state): State<AppState>,
     ApiPath(show_id): ApiPath<i32>,
@@ -246,7 +246,7 @@ pub struct LimitQuery {
     limit: Option<i64>,
 }
 
-/// `GET /api/shows/{show_id}/recent-episodes?limit=` — latest episodes (default
+/// `GET /api/v1/shows/{show_id}/recent-episodes?limit=` — latest episodes (default
 /// 20, max 50) with their play state. 404 if the show is missing.
 pub async fn list_recent_episodes(
     State(state): State<AppState>,
@@ -277,7 +277,7 @@ pub async fn list_recent_episodes(
     Ok(Json(RecentShowEpisodesResponse { show, episodes }))
 }
 
-/// `GET /api/shows/{show_id}/months` — (year, month) buckets with episode counts.
+/// `GET /api/v1/shows/{show_id}/months` — (year, month) buckets with episode counts.
 pub async fn list_months(
     State(state): State<AppState>,
     ApiPath(show_id): ApiPath<i32>,
@@ -311,7 +311,7 @@ fn month_range(year: i32, month: u32) -> Option<(NaiveDate, NaiveDate)> {
     Some((start, end))
 }
 
-/// `GET /api/shows/{show_id}/months/{year}/{month}/episodes` — the month's episodes.
+/// `GET /api/v1/shows/{show_id}/months/{year}/{month}/episodes` — the month's episodes.
 pub async fn list_episodes(
     State(state): State<AppState>,
     ApiPath((show_id, year, month)): ApiPath<(i32, i32, u32)>,
@@ -341,7 +341,7 @@ struct EpisodeRow {
     show_id: i32,
 }
 
-/// `GET /api/shows/episodes/{episode_id}` — episode with chapters and parent show.
+/// `GET /api/v1/shows/episodes/{episode_id}` — episode with chapters and parent show.
 pub async fn get_episode(
     State(state): State<AppState>,
     ApiPath(episode_id): ApiPath<i32>,
@@ -384,11 +384,11 @@ mod tests {
     #[tokio::test]
     async fn invalid_path_params_are_422() {
         for path in [
-            "/api/shows/1/months/2026/13/episodes",
-            "/api/shows/abc",
-            "/api/shows/0",
-            "/api/shows/1/recent-episodes?limit=51",
-            "/api/shows/1/recent-episodes?limit=x",
+            "/api/v1/shows/1/months/2026/13/episodes",
+            "/api/v1/shows/abc",
+            "/api/v1/shows/0",
+            "/api/v1/shows/1/recent-episodes?limit=51",
+            "/api/v1/shows/1/recent-episodes?limit=x",
         ] {
             let (status, _) = authed_get(path).await;
             assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{path}");
@@ -397,8 +397,10 @@ mod tests {
 
     #[tokio::test]
     async fn unknown_api_path_is_json_404() {
-        let (status, body) = authed_get("/api/nope").await;
-        assert_eq!(status, StatusCode::NOT_FOUND);
-        assert_eq!(body, serde_json::json!({ "detail": "not found" }));
+        for path in ["/api/v1/nope", "/api/v1/", "/api/v1"] {
+            let (status, body) = authed_get(path).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+            assert_eq!(body, serde_json::json!({ "detail": "not found" }));
+        }
     }
 }

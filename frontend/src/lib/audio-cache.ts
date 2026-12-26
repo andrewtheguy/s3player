@@ -4,10 +4,12 @@
 // reloads and browser restarts. Cache Storage only exists in a secure context,
 // which preflight.ts requires before the app starts.
 
+import { apiUrl } from '@/lib/api'
+
 const CACHE_NAME = 's3player-audio'
 
 export function audioStreamUrl(episodeId: number): string {
-  return `/api/shows/episodes/${episodeId}/audio`
+  return apiUrl(`/shows/episodes/${episodeId}/audio`)
 }
 
 function cacheKey(episodeId: number): string {

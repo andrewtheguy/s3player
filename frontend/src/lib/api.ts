@@ -1,3 +1,12 @@
+// The one API version the server serves. Every other `/api/*` path answers
+// 400, so this moves in step with `API_PREFIX` in src/server.rs.
+const API_BASE = '/api/v1'
+
+/** The URL of an API path such as `/shows/stations`. */
+export function apiUrl(path: string): string {
+  return `${API_BASE}${path}`
+}
+
 export class ApiError extends Error {
   status: number
   constructor(status: number, message: string) {
@@ -30,7 +39,7 @@ function redirectToLogin(): never {
 }
 
 export async function apiFetch<T>(path: string): Promise<T> {
-  const response = await fetch(path)
+  const response = await fetch(apiUrl(path))
   if (response.status === 401) redirectToLogin()
   if (!response.ok) {
     throw new ApiError(response.status, await readErrorDetail(response))
@@ -43,7 +52,7 @@ export async function apiPostJson<T>(
   body: unknown,
   headers?: Record<string, string>,
 ): Promise<T> {
-  const response = await fetch(path, {
+  const response = await fetch(apiUrl(path), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...(headers ?? {}) },
     body: JSON.stringify(body),
@@ -59,7 +68,7 @@ export async function apiDelete<T>(
   path: string,
   headers?: Record<string, string>,
 ): Promise<T> {
-  const response = await fetch(path, {
+  const response = await fetch(apiUrl(path), {
     method: 'DELETE',
     headers: headers ?? {},
   })
@@ -194,22 +203,22 @@ export interface ClaimResponse {
 }
 
 export const showsApi = {
-  listFavorites: () => apiFetch<FavoritesResponse>('/api/shows/favorites'),
+  listFavorites: () => apiFetch<FavoritesResponse>('/shows/favorites'),
   addFavorite: (id: number) =>
-    apiPostJson<{ status: string }>(`/api/shows/${id}/favorite`, {}),
+    apiPostJson<{ status: string }>(`/shows/${id}/favorite`, {}),
   removeFavorite: (id: number) =>
-    apiDelete<{ status: string }>(`/api/shows/${id}/favorite`),
+    apiDelete<{ status: string }>(`/shows/${id}/favorite`),
   recentEpisodes: (id: number, limit = 20) =>
     apiFetch<RecentShowEpisodesResponse>(
-      `/api/shows/${id}/recent-episodes?limit=${limit}`,
+      `/shows/${id}/recent-episodes?limit=${limit}`,
     ),
 }
 
 export const playerApi = {
-  claim: () => apiPostJson<ClaimResponse>('/api/player/session/claim', {}),
+  claim: () => apiPostJson<ClaimResponse>('/player/session/claim', {}),
   validate: (sessionToken: string) =>
     apiPostJson<{ status: string }>(
-      '/api/player/session/validate',
+      '/player/session/validate',
       {},
       { 'X-Player-Session': sessionToken },
     ),
@@ -221,7 +230,7 @@ export const playerApi = {
     completed: boolean,
   ) =>
     apiPostJson<{ status: string }>(
-      `/api/player/episodes/${episodeId}/progress`,
+      `/player/episodes/${episodeId}/progress`,
       {
         position_ms: positionMs,
         ...(durationMs != null ? { duration_ms: durationMs } : {}),
@@ -230,10 +239,9 @@ export const playerApi = {
       { 'X-Player-Session': sessionToken },
     ),
   getProgress: (episodeId: number) =>
-    apiFetch<ProgressResponse>(`/api/player/episodes/${episodeId}/progress`),
+    apiFetch<ProgressResponse>(`/player/episodes/${episodeId}/progress`),
   deleteProgress: (episodeId: number, sessionToken: string) =>
-    apiDelete<{ status: string }>(
-      `/api/player/episodes/${episodeId}/progress`,
-      { 'X-Player-Session': sessionToken },
-    ),
+    apiDelete<{ status: string }>(`/player/episodes/${episodeId}/progress`, {
+      'X-Player-Session': sessionToken,
+    }),
 }

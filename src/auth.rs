@@ -1,7 +1,7 @@
 //! Single shared-password gate. The auth token is a deterministic
 //! HMAC-SHA256 of a fixed message keyed by the site password: browsers get it
 //! as the `s3player_auth` cookie from the HTML form at `/login`; other clients
-//! get it from `POST /api/auth/login` and send it as a bearer token.
+//! get it from `POST /api/v1/auth/login` and send it as a bearer token.
 
 use axum::Json;
 use axum::extract::{Query, Request, State};
@@ -14,12 +14,12 @@ use sha2::Sha256;
 use subtle::ConstantTimeEq;
 
 use crate::error::AppError;
-use crate::server::{ApiForm, ApiJson, AppState};
+use crate::server::{ApiForm, ApiJson, AppState, api_path};
 
 pub const COOKIE_NAME: &str = "s3player_auth";
 
-/// Paths under `/api/` that need no auth.
-const API_AUTH_EXEMPT: &[&str] = &["/api/auth/login"];
+/// API paths, relative to `API_PREFIX`, that need no auth.
+const API_AUTH_EXEMPT: &[&str] = &["/auth/login"];
 
 pub fn expected_token(password: &str) -> String {
     let mut mac = Hmac::<Sha256>::new_from_slice(password.as_bytes())
@@ -72,7 +72,7 @@ pub fn safe_next(next: &str) -> &str {
     }
 }
 
-/// `/login` is open; `/api/*` answers 401 JSON without auth; everything else
+/// `/login` is open; the API answers 401 JSON without auth; everything else
 /// (the SPA) redirects to `/login?next=…`.
 pub async fn site_password_gate(
     State(state): State<AppState>,
@@ -80,13 +80,14 @@ pub async fn site_password_gate(
     next: Next,
 ) -> Response {
     let path = req.uri().path();
-    if path == "/login" || API_AUTH_EXEMPT.contains(&path) {
+    let api_path = api_path(path);
+    if path == "/login" || api_path.is_some_and(|p| API_AUTH_EXEMPT.contains(&p)) {
         return next.run(req).await;
     }
     if is_authenticated(req.headers(), &state.auth_token) {
         return next.run(req).await;
     }
-    if path.starts_with("/api/") {
+    if api_path.is_some() {
         return AppError::Unauthorized("unauthenticated").into_response();
     }
     let target = match req.uri().query() {
@@ -106,7 +107,7 @@ pub struct TokenLoginResponse {
     token: String,
 }
 
-/// `POST /api/auth/login` — exchange the site password for the bearer token.
+/// `POST /api/v1/auth/login` — exchange the site password for the bearer token.
 pub async fn api_login(
     State(state): State<AppState>,
     ApiJson(body): ApiJson<TokenLoginRequest>,
@@ -301,7 +302,7 @@ mod tests {
         let app = crate::server::router(test_state());
         let response = app
             .oneshot(
-                Request::post("/api/auth/login")
+                Request::post("/api/v1/auth/login")
                     .header(header::CONTENT_TYPE, "application/json")
                     .body(Body::from(r#"{"password":"test-password"}"#))
                     .unwrap(),
@@ -321,7 +322,7 @@ mod tests {
         let app = crate::server::router(test_state());
         let response = app
             .oneshot(
-                Request::post("/api/auth/login")
+                Request::post("/api/v1/auth/login")
                     .header(header::CONTENT_TYPE, "application/json")
                     .body(Body::from(r#"{"password":"nope"}"#))
                     .unwrap(),
@@ -339,7 +340,7 @@ mod tests {
     async fn missing_or_bad_auth_returns_401_json_for_api() {
         for auth in [None, Some("Bearer not-the-real-token")] {
             let app = crate::server::router(test_state());
-            let mut req = Request::get("/api/shows/stations");
+            let mut req = Request::get("/api/v1/shows/stations");
             if let Some(auth) = auth {
                 req = req.header(header::AUTHORIZATION, auth);
             }
