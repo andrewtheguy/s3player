@@ -1,5 +1,5 @@
 // The one API version the server serves. Every other `/api/*` path answers
-// 410, so this moves in step with `API_PREFIX` in src/server.rs.
+// 400, so this moves in step with `API_PREFIX` in src/server.rs.
 const API_BASE = '/api/v1'
 
 /** The URL of an API path such as `/shows/stations`. */

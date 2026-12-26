@@ -121,7 +121,7 @@ the token from `POST /api/v1/auth/login`); UI routes redirect to `/login?next=â€
 and the SPA redirects there automatically on a 401.
 
 The server serves one API version at a time, currently `/api/v1`. Any other
-`/api/*` path answers 410, so a client built for another version stops working
+`/api/*` path answers 400, so a client built for another version stops working
 until it is updated. The version only moves for a change that breaks existing
 clients; see `docs/architecture.md`.
 

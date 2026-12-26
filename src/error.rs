@@ -19,7 +19,8 @@ pub enum AppError {
     #[error("{0}")]
     Conflict(&'static str),
 
-    /// An `/api/*` path outside the one served API version.
+    /// An `/api/*` path outside the one served API version. The only error
+    /// rendered as 400, so clients can tell it by status alone.
     #[error("unsupported api version, this server serves {API_PREFIX}")]
     UnsupportedApiVersion,
 
@@ -78,7 +79,7 @@ impl IntoResponse for AppError {
             AppError::Unauthorized(msg) => (StatusCode::UNAUTHORIZED, msg.to_string()),
             AppError::NotFound(msg) => (StatusCode::NOT_FOUND, msg.to_string()),
             AppError::Conflict(msg) => (StatusCode::CONFLICT, msg.to_string()),
-            AppError::UnsupportedApiVersion => (StatusCode::GONE, self.to_string()),
+            AppError::UnsupportedApiVersion => (StatusCode::BAD_REQUEST, self.to_string()),
             AppError::RangeNotSatisfiable => (
                 StatusCode::RANGE_NOT_SATISFIABLE,
                 "range not satisfiable".to_string(),
@@ -127,7 +128,7 @@ mod tests {
             ),
             (
                 AppError::UnsupportedApiVersion,
-                StatusCode::GONE,
+                StatusCode::BAD_REQUEST,
                 "unsupported api version, this server serves /api/v1",
             ),
             (

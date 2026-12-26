@@ -843,13 +843,21 @@ async fn auth_gate_login_flows() {
         (StatusCode::NOT_FOUND, json!({ "detail": "not found" }))
     );
 
-    // Only one API version is served: any other answers 410, signed in or not.
-    let gone = json!({ "detail": "unsupported api version, this server serves /api/v1" });
+    // Only one API version is served: any other answers 400, signed in or not.
+    let unsupported = json!({ "detail": "unsupported api version, this server serves /api/v1" });
     for path in ["/api/shows/stations", "/api/v2/shows/stations"] {
         let (status, body) = server.get_json(path).await;
-        assert_eq!((status, &body), (StatusCode::GONE, &gone), "{path}");
+        assert_eq!(
+            (status, &body),
+            (StatusCode::BAD_REQUEST, &unsupported),
+            "{path}"
+        );
         let (status, body) = send_json(http.get(server.url(path))).await;
-        assert_eq!((status, &body), (StatusCode::GONE, &gone), "{path}");
+        assert_eq!(
+            (status, &body),
+            (StatusCode::BAD_REQUEST, &unsupported),
+            "{path}"
+        );
     }
 
     drop(server);

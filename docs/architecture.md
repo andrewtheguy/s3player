@@ -50,12 +50,12 @@ For standalone native, mobile, desktop, or CLI clients the JSON API is sufficien
 
 #### Versioning
 
-The API is versioned by path, and the server serves exactly one version: `API_PREFIX` in `src/server.rs`. Every route is nested under it, and `server::api_version_gate`, the outermost middleware, answers any other `/api/*` path — an older version, a newer one, or no version at all — with 410 `{"detail": "unsupported api version, this server serves /api/v1"}`, before the auth gate, so an incompatible client is told so whether or not it is signed in. There is no negotiation and no overlap: once the server moves to `/api/v2`, `/api/v1` stops working.
+The API is versioned by path, and the server serves exactly one version: `API_PREFIX` in `src/server.rs`. Every route is nested under it, and `server::api_version_gate`, the outermost middleware, answers any other `/api/*` path — an older version, a newer one, or no version at all — with 400 `{"detail": "unsupported api version, this server serves /api/v1"}`, before the auth gate, so an incompatible client is told so whether or not it is signed in. Nothing else in the API answers 400 (malformed input is 422), so clients recognise a version mismatch by the status alone. There is no negotiation and no overlap: once the server moves to `/api/v2`, `/api/v1` stops working.
 
 - **Bump the version** only for a change that breaks existing clients: removing or renaming an endpoint or field, changing a field's type or meaning, a new required input, or changed status codes or auth.
 - **Keep the version** for a change existing clients can ignore: a new endpoint, a new optional parameter, or a new response field.
 
-Clients hold the version in one place and move with the server: `API_BASE` in `frontend/src/lib/api.ts` (the web UI ships inside the binary, so it always matches) and `APIClient.apiBase` in the Apple app, which reports a 410 as a version mismatch.
+Clients hold the version in one place and move with the server: `API_BASE` in `frontend/src/lib/api.ts` (the web UI ships inside the binary, so it always matches) and `APIClient.apiBase` in the Apple app, which reports a 400 as a version mismatch.
 
 | Method & path | Auth | Purpose |
 | --- | --- | --- |

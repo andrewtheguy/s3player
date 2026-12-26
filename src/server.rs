@@ -73,7 +73,7 @@ pub fn limit_param(limit: Option<i64>, default: i64) -> Result<i64, AppError> {
 
 /// The one API version this server serves; every API route lives under it.
 /// Only one version is ever active: bumping this retires the previous one, and
-/// every other `/api/*` path answers 410. Bump it only for a change that breaks
+/// every other `/api/*` path answers 400. Bump it only for a change that breaks
 /// existing clients; an addition they can ignore, such as a new endpoint,
 /// stays on the current version.
 pub const API_PREFIX: &str = "/api/v1";
@@ -94,7 +94,7 @@ async fn fallback(uri: Uri) -> Response {
     assets::static_handler(uri).await
 }
 
-/// Answer 410 for an `/api/*` path outside the served version.
+/// Answer 400 for an `/api/*` path outside the served version.
 async fn api_version_gate(req: Request, next: Next) -> Response {
     let path = req.uri().path();
     if path.starts_with("/api/") && api_path(path).is_none() {
@@ -228,7 +228,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn other_api_versions_are_410_with_or_without_auth() {
+    async fn other_api_versions_are_400_with_or_without_auth() {
         use crate::test_support::{authed_request, body_json, test_state};
         use axum::body::Body;
         use axum::http::{Request, StatusCode};
@@ -249,7 +249,7 @@ mod tests {
             let request = || Request::get(path).body(Body::empty()).unwrap();
             let unauthenticated = router(test_state()).oneshot(request()).await.unwrap();
             for response in [unauthenticated, authed_request(request()).await] {
-                assert_eq!(response.status(), StatusCode::GONE, "{path}");
+                assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{path}");
                 assert_eq!(body_json(response).await, expected, "{path}");
             }
         }
